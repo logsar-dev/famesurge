@@ -1,0 +1,27 @@
+{
+  "name": "@famesurge/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "deploy": "vite build && wrangler deploy",
+    "deploy:staging": "vite build --mode staging && wrangler deploy --env staging"
+  },
+  "dependencies": {
+    "@famesurge/shared": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.0",
+    "vite": "^5.4.11",
+    "wrangler": "^3.95.0"
+  }
+}

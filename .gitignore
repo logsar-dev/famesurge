@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.turbo/
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
+!.dev.vars.example
+# Public, non-secret build settings for the dashboard
+!apps/web/.env.development
+!apps/web/.env.production
+!apps/web/.env.staging

@@ -1,0 +1,9 @@
+{
+  "name": "famesurge-site",
+  "main": "dist/worker.js",
+  "compatibility_date": "2026-12-01",
+  "routes": [
+    { "pattern": "famesurge.com", "custom_domain": true },
+    { "pattern": "www.famesurge.com", "custom_domain": true }
+  ]
+}

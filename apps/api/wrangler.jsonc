@@ -1,0 +1,39 @@
+{
+  // FameSurge API Worker. Secrets (never in this file):
+  //   wrangler secret put GOOGLE_CLIENT_SECRET
+  //   wrangler secret put TOKEN_ENCRYPTION_KEY   (32 random bytes, base64)
+  //   wrangler secret put SESSION_SECRET         (32 random bytes, base64)
+  //   wrangler secret put LLM_API_KEY
+  // Add --env staging to each for the staging Worker.
+  "name": "famesurge-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "vars": {
+    "APP_URL": "https://app.famesurge.com",
+    "API_URL": "https://api.famesurge.com",
+    "GOOGLE_CLIENT_ID": "REPLACE_WITH_CLIENT_ID.apps.googleusercontent.com",
+    "COOKIE_SECURE": "true"
+  },
+  "d1_databases": [
+    // Create with: wrangler d1 create famesurge-prod   then paste the id here.
+    { "binding": "DB", "database_name": "famesurge-prod", "database_id": "REPLACE_WITH_D1_ID", "migrations_dir": "migrations" }
+  ],
+  "routes": [{ "pattern": "api.famesurge.com", "custom_domain": true }],
+  "env": {
+    "staging": {
+      "name": "famesurge-api-staging",
+      "vars": {
+        "APP_URL": "https://staging-app.famesurge.com",
+        "API_URL": "https://staging-api.famesurge.com",
+        "GOOGLE_CLIENT_ID": "REPLACE_WITH_CLIENT_ID.apps.googleusercontent.com",
+        "COOKIE_SECURE": "true"
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "famesurge-staging", "database_id": "REPLACE_WITH_STAGING_D1_ID", "migrations_dir": "migrations" }
+      ],
+      "routes": [{ "pattern": "staging-api.famesurge.com", "custom_domain": true }]
+    }
+  }
+}
