@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { can, type MeResponse, type MemberResponse, type Role } from "@famesurge/shared";
 import { api, ApiRequestError, signInUrl } from "./api";
+import { SiteList, SitePage } from "./sites";
+import { navigate, usePath } from "./router";
 
 type Workspace = MeResponse["workspaces"][number];
-type View = "overview" | "members" | "settings";
 
 const LAST_WS = "fs:lastWorkspace";
 const store = {
@@ -132,7 +133,9 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
     return me.workspaces.find((w) => w.id === saved) ?? me.workspaces[0]!;
   };
   const [current, setCurrent] = useState<Workspace>(pick);
-  const [view, setView] = useState<View>("overview");
+  const path = usePath();
+  const siteMatch = /^\/sites\/([\w-]+)/.exec(path);
+  const view = siteMatch ? "sites" : path.startsWith("/team") ? "members" : path.startsWith("/settings") ? "settings" : "sites";
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -146,7 +149,7 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
     if (ws) {
       store.set(ws.id);
       setCurrent(ws);
-      setView("overview");
+      navigate("/");
     }
   };
 
@@ -164,10 +167,20 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
           </select>
         </label>
         <nav aria-label="Workspace">
-          {(["overview", "members", "settings"] as const).map((v) => (
-            <button key={v} className={view === v ? "nav on" : "nav"} aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>
-              {v === "overview" ? "Overview" : v === "members" ? "Team" : "Settings"}
-            </button>
+          {([["sites", "/", "Sites"], ["members", "/team", "Team"], ["settings", "/settings", "Settings"]] as const).map(([v, to, label]) => (
+            <a
+              key={v}
+              href={to}
+              className={view === v ? "nav on" : "nav"}
+              aria-current={view === v ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                setCreating(false);
+                navigate(to);
+              }}
+            >
+              {label}
+            </a>
           ))}
         </nav>
         <div className="side-foot">
@@ -195,8 +208,10 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
             />
             <button className="link" onClick={() => setCreating(false)}>Cancel</button>
           </Panel>
-        ) : view === "overview" ? (
-          <Overview ws={current} />
+        ) : siteMatch ? (
+          <SitePage key={`${current.id}:${siteMatch[1]}`} ws={current} siteId={siteMatch[1]!} />
+        ) : view === "sites" ? (
+          <SiteList key={current.id} ws={current} />
         ) : view === "members" ? (
           <Members ws={current} me={me} />
         ) : (
@@ -207,7 +222,7 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
   );
 }
 
-function Panel({ title, lede, children }: { title: string; lede?: string; children: ReactNode }) {
+export function Panel({ title, lede, children }: { title: string; lede?: string; children: ReactNode }) {
   return (
     <section className="panel">
       <h1>{title}</h1>
@@ -217,25 +232,13 @@ function Panel({ title, lede, children }: { title: string; lede?: string; childr
   );
 }
 
-function Overview({ ws }: { ws: Workspace }) {
-  return (
-    <Panel title={ws.name}>
-      <div className="empty">
-        <h2>Add your first site</h2>
-        <p className="muted">Connect a website and its Search Console property to see clicks, rankings and what to write next. Site setup arrives in the next release.</p>
-        <button className="btn" disabled>Add a site</button>
-      </div>
-    </Panel>
-  );
-}
-
 const ROLE_HELP: Record<Role, string> = {
   owner: "Everything, including billing and the team",
   editor: "Manages sites and publishes posts",
   writer: "Writes and edits drafts",
   viewer: "Reads reports",
 };
-const roleLabel = (r: Role) => r[0]!.toUpperCase() + r.slice(1);
+export const roleLabel = (r: Role) => r[0]!.toUpperCase() + r.slice(1);
 
 function Members({ ws, me }: { ws: Workspace; me: MeResponse }) {
   const [members, setMembers] = useState<MemberResponse[] | null>(null);

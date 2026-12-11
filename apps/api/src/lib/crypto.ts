@@ -78,3 +78,12 @@ export async function decryptSecret(ciphertext: string, base64Key: string): Prom
   const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64Url(ivPart) }, await aesKey(base64Key), fromBase64Url(ctPart));
   return dec.decode(pt);
 }
+
+/** Decrypts a stored OAuth token, mapping any failure (wrong key, corrupt data) to null. */
+export async function tryDecryptSecret(ciphertext: string, base64Key: string): Promise<string | null> {
+  try {
+    return await decryptSecret(ciphertext, base64Key);
+  } catch {
+    return null;
+  }
+}

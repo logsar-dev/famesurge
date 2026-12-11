@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { and, asc, eq } from "drizzle-orm";
-import type { z } from "zod";
 import { schema } from "@famesurge/db";
 import {
   addMemberSchema,
@@ -10,27 +9,15 @@ import {
   updateMemberSchema,
   updateWorkspaceSchema,
   type MemberResponse,
-  type Permission,
   type WorkspaceResponse,
 } from "@famesurge/shared";
 import type { AppEnv } from "../env";
 import { newId } from "../lib/crypto";
+import { body, iso, requirePermission } from "../lib/http";
+import { siteRoutes } from "./sites";
+import { googleRoutes } from "./google";
 import type { Context, MiddlewareHandler } from "hono";
 
-async function body<T extends z.ZodTypeAny>(c: Context<AppEnv>, s: T): Promise<z.infer<T>> {
-  const json = await c.req.json().catch(() => {
-    throw new HTTPException(400, { message: "Send a JSON body" });
-  });
-  const parsed = s.safeParse(json);
-  if (!parsed.success) throw new HTTPException(400, { message: parsed.error.issues[0]?.message ?? "Invalid request" });
-  return parsed.data;
-}
-
-function requirePermission(c: Context<AppEnv>, permission: Permission) {
-  if (!can(c.get("role"), permission)) throw new HTTPException(403, { message: "Your role in this workspace can't do that" });
-}
-
-const iso = (ms: number) => new Date(ms).toISOString();
 
 export const workspaceRoutes = new Hono<AppEnv>();
 
@@ -67,6 +54,8 @@ const loadMembership: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 workspaceRoutes.use("/:workspaceId", loadMembership);
 workspaceRoutes.use("/:workspaceId/*", loadMembership);
+workspaceRoutes.route("/:workspaceId/sites", siteRoutes);
+workspaceRoutes.route("/:workspaceId/google", googleRoutes);
 
 workspaceRoutes.get("/:workspaceId", async (c) => {
   const ws = await c.get("db").select().from(schema.workspaces).where(eq(schema.workspaces.id, c.get("workspaceId"))).limit(1);

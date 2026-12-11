@@ -12,6 +12,13 @@ export interface Bindings {
   SESSION_SECRET: string;
   COOKIE_SECURE: string;
   LLM_API_KEY?: string;
+  GSC_QUEUE: Queue<SyncMessage>;
+}
+
+/** One Search Console day to fetch for one site. */
+export interface SyncMessage {
+  siteId: string;
+  date: string; // YYYY-MM-DD
 }
 
 /** Works with D1 in production and better-sqlite3 in tests. */
@@ -30,6 +37,7 @@ export interface Variables {
   user: AuthedUser;
   workspaceId: string;
   role: Role;
+  fetcher: typeof fetch;
 }
 
 export type AppEnv = { Bindings: Bindings; Variables: Variables };

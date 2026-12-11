@@ -1,0 +1,175 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
+import { schema } from "@famesurge/db";
+import { createSiteSchema, linkGscSchema, updateSiteSchema, type SiteResponse } from "@famesurge/shared";
+import type { AppEnv, Db } from "../env";
+import { newId } from "../lib/crypto";
+import { body, iso, requirePermission } from "../lib/http";
+import { getGoogleConnection, propertiesFor } from "../lib/connections";
+import { backfillDates, enqueueDays } from "../lib/sync";
+
+/** Mounted at /workspaces/:workspaceId/sites. */
+export const siteRoutes = new Hono<AppEnv>();
+
+type SiteRow = typeof schema.sites.$inferSelect;
+
+async function present(db: Db, sites: SiteRow[]): Promise<SiteResponse[]> {
+  if (sites.length === 0) return [];
+  const ids = sites.map((s) => s.id);
+  const stats = await db
+    .select({
+      siteId: schema.gscTotals.siteId,
+      days: sql<number>`count(*)`,
+      oldest: sql<string | null>`min(${schema.gscTotals.date})`,
+      newest: sql<string | null>`max(${schema.gscTotals.date})`,
+    })
+    .from(schema.gscTotals)
+    .where(inArray(schema.gscTotals.siteId, ids))
+    .groupBy(schema.gscTotals.siteId);
+  const byId = new Map(stats.map((s) => [s.siteId, s]));
+
+  const recent = new Map<string, { clicks: number; impressions: number }>();
+  for (const s of stats) {
+    if (!s.newest) continue;
+    const from = new Date(Date.parse(`${s.newest}T00:00:00Z`) - 27 * 86_400_000).toISOString().slice(0, 10);
+    const sum = await db
+      .select({ clicks: sql<number>`coalesce(sum(${schema.gscTotals.clicks}), 0)`, impressions: sql<number>`coalesce(sum(${schema.gscTotals.impressions}), 0)` })
+      .from(schema.gscTotals)
+      .where(and(eq(schema.gscTotals.siteId, s.siteId), gte(schema.gscTotals.date, from)));
+    recent.set(s.siteId, { clicks: Number(sum[0]?.clicks ?? 0), impressions: Number(sum[0]?.impressions ?? 0) });
+  }
+
+  return sites.map((s) => {
+    const st = byId.get(s.id);
+    return {
+      id: s.id,
+      name: s.name,
+      url: s.url,
+      niche: s.niche,
+      voiceProfile: s.voiceProfile ?? null,
+      gscProperty: s.gscProperty,
+      gscConnectionId: s.gscConnectionId,
+      sync: {
+        status: s.syncStatus,
+        error: s.syncError,
+        lastSyncedAt: s.lastSyncedAt ? iso(s.lastSyncedAt) : null,
+        daysStored: Number(st?.days ?? 0),
+        oldestDate: st?.oldest ?? null,
+        newestDate: st?.newest ?? null,
+      },
+      last28Days: recent.get(s.id) ?? null,
+      createdAt: iso(s.createdAt),
+    };
+  });
+}
+
+async function loadSite(db: Db, workspaceId: string, siteId: string): Promise<SiteRow> {
+  const rows = await db
+    .select()
+    .from(schema.sites)
+    .where(and(eq(schema.sites.id, siteId), eq(schema.sites.workspaceId, workspaceId)))
+    .limit(1);
+  if (!rows[0]) throw new HTTPException(404, { message: "Site not found" });
+  return rows[0];
+}
+
+siteRoutes.get("/", async (c) => {
+  const db = c.get("db");
+  const rows = await db.select().from(schema.sites).where(eq(schema.sites.workspaceId, c.get("workspaceId"))).orderBy(asc(schema.sites.name));
+  return c.json(await present(db, rows));
+});
+
+siteRoutes.post("/", async (c) => {
+  requirePermission(c, "sites.manage");
+  const input = await body(c, createSiteSchema);
+  const db = c.get("db");
+  const dup = await db
+    .select({ id: schema.sites.id })
+    .from(schema.sites)
+    .where(and(eq(schema.sites.workspaceId, c.get("workspaceId")), eq(schema.sites.url, input.url)))
+    .limit(1);
+  if (dup[0]) throw new HTTPException(409, { message: "This workspace already has a site with that address" });
+  const id = newId();
+  await db.insert(schema.sites).values({
+    id,
+    workspaceId: c.get("workspaceId"),
+    name: input.name,
+    url: input.url,
+    niche: input.niche || null,
+    voiceProfile: input.voiceProfile ?? null,
+    createdAt: Date.now(),
+  });
+  const [site] = await present(db, [await loadSite(db, c.get("workspaceId"), id)]);
+  return c.json(site, 201);
+});
+
+siteRoutes.get("/:siteId", async (c) => {
+  const db = c.get("db");
+  const [site] = await present(db, [await loadSite(db, c.get("workspaceId"), c.req.param("siteId"))]);
+  return c.json(site);
+});
+
+siteRoutes.patch("/:siteId", async (c) => {
+  requirePermission(c, "sites.manage");
+  const input = await body(c, updateSiteSchema);
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  await db
+    .update(schema.sites)
+    .set({
+      ...(input.name !== undefined && { name: input.name }),
+      ...(input.url !== undefined && { url: input.url }),
+      ...(input.niche !== undefined && { niche: input.niche || null }),
+      ...(input.voiceProfile !== undefined && { voiceProfile: input.voiceProfile }),
+    })
+    .where(eq(schema.sites.id, site.id));
+  const [res] = await present(db, [await loadSite(db, c.get("workspaceId"), site.id)]);
+  return c.json(res);
+});
+
+siteRoutes.delete("/:siteId", async (c) => {
+  requirePermission(c, "sites.manage");
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  await db.delete(schema.sites).where(eq(schema.sites.id, site.id));
+  return c.json({ ok: true });
+});
+
+/** Links a Search Console property and starts the 16-month backfill. */
+siteRoutes.put("/:siteId/gsc", async (c) => {
+  requirePermission(c, "sites.manage");
+  const input = await body(c, linkGscSchema);
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  const conn = await getGoogleConnection(db, c.get("workspaceId"), input.connectionId);
+  const props = await propertiesFor(c.env, db, conn, c.get("fetcher"));
+  if (!props.some((p) => p.property === input.property)) {
+    throw new HTTPException(400, { message: "That Google account can't read this Search Console property" });
+  }
+  const changed = site.gscProperty !== input.property;
+  if (changed) {
+    await db.delete(schema.gscRows).where(eq(schema.gscRows.siteId, site.id));
+    await db.delete(schema.gscTotals).where(eq(schema.gscTotals.siteId, site.id));
+  }
+  await db
+    .update(schema.sites)
+    .set({ gscConnectionId: conn.id, gscProperty: input.property, syncStatus: changed ? "backfilling" : site.syncStatus === "error" ? "backfilling" : site.syncStatus, syncError: null })
+    .where(eq(schema.sites.id, site.id));
+  if (changed || site.syncStatus === "error") await enqueueDays(c.env.GSC_QUEUE, site.id, backfillDates());
+  const [res] = await present(db, [await loadSite(db, c.get("workspaceId"), site.id)]);
+  return c.json(res);
+});
+
+siteRoutes.delete("/:siteId/gsc", async (c) => {
+  requirePermission(c, "sites.manage");
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  await db.delete(schema.gscRows).where(eq(schema.gscRows.siteId, site.id));
+  await db.delete(schema.gscTotals).where(eq(schema.gscTotals.siteId, site.id));
+  await db
+    .update(schema.sites)
+    .set({ gscConnectionId: null, gscProperty: null, syncStatus: "idle", syncError: null, lastSyncedAt: null })
+    .where(eq(schema.sites.id, site.id));
+  return c.json({ ok: true });
+});

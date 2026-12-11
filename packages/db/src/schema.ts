@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 // Every timestamp is milliseconds since the Unix epoch (UTC).
 const createdAt = () => integer("created_at").notNull().default(sql`(unixepoch() * 1000)`);
@@ -63,10 +63,56 @@ export const sites = sqliteTable(
     niche: text("niche"),
     cmsType: text("cms_type", { enum: ["webhook", "content_api", "wordpress", "git", "ghost", "webflow", "shopify"] }),
     gscProperty: text("gsc_property"),
-    voiceProfile: text("voice_profile", { mode: "json" }),
+    voiceProfile: text("voice_profile", { mode: "json" }).$type<VoiceProfile>(),
+    /** The Google connection used to read this site's Search Console data. */
+    gscConnectionId: text("gsc_connection_id"),
+    /** idle: no property linked; backfilling: first 16 months loading; ok; error: see sync_error. */
+    syncStatus: text("sync_status", { enum: ["idle", "backfilling", "ok", "error"] }).notNull().default("idle"),
+    syncError: text("sync_error"),
+    lastSyncedAt: integer("last_synced_at"),
     createdAt: createdAt(),
   },
   (t) => ({ workspaceIdx: index("sites_workspace_idx").on(t.workspaceId) }),
+);
+
+export interface VoiceProfile {
+  tone?: string;
+  audience?: string;
+  notes?: string;
+}
+
+/** One row per site per day: Search Console totals with only the date dimension (includes anonymized queries). */
+export const gscTotals = sqliteTable(
+  "gsc_totals",
+  {
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    date: text("date").notNull(), // YYYY-MM-DD
+    clicks: integer("clicks").notNull(),
+    impressions: integer("impressions").notNull(),
+    ctr: real("ctr").notNull(),
+    position: real("position").notNull(),
+    fetchedAt: integer("fetched_at").notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.siteId, t.date] }) }),
+);
+
+/** Page + query rows per site per day. Anonymized queries are not included by Google. */
+export const gscRows = sqliteTable(
+  "gsc_rows",
+  {
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    date: text("date").notNull(),
+    page: text("page").notNull(),
+    query: text("query").notNull(),
+    clicks: integer("clicks").notNull(),
+    impressions: integer("impressions").notNull(),
+    position: real("position").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.siteId, t.date, t.page, t.query] }),
+    sitePageIdx: index("gsc_rows_site_page_idx").on(t.siteId, t.page),
+    siteQueryIdx: index("gsc_rows_site_query_idx").on(t.siteId, t.query),
+  }),
 );
 
 /**

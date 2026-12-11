@@ -66,3 +66,72 @@ export interface MemberResponse {
 export interface ApiError {
   error: { code: string; message: string };
 }
+
+// ---------------------------------------------------------------- Sites
+
+const httpUrl = z
+  .string()
+  .trim()
+  .url("Enter the full address, starting with https://")
+  .refine((u) => /^https?:\/\//i.test(u), "Enter the full address, starting with https://")
+  .transform((u) => {
+    const url = new URL(u);
+    return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}`;
+  });
+
+export const voiceProfileSchema = z.object({
+  tone: z.string().trim().max(200).optional(),
+  audience: z.string().trim().max(200).optional(),
+  notes: z.string().trim().max(2000).optional(),
+});
+export type VoiceProfileInput = z.infer<typeof voiceProfileSchema>;
+
+export const createSiteSchema = z.object({
+  name: z.string().trim().min(1, "Give the site a name").max(80, "Use 80 characters or fewer"),
+  url: httpUrl,
+  niche: z.string().trim().max(80).optional(),
+  voiceProfile: voiceProfileSchema.optional(),
+});
+export type CreateSiteInput = z.infer<typeof createSiteSchema>;
+
+export const updateSiteSchema = createSiteSchema.partial();
+
+export const linkGscSchema = z.object({
+  connectionId: z.string().min(1),
+  property: z.string().min(1, "Choose a Search Console property"),
+});
+
+export type SyncStatus = "idle" | "backfilling" | "ok" | "error";
+
+export interface SiteResponse {
+  id: string;
+  name: string;
+  url: string;
+  niche: string | null;
+  voiceProfile: VoiceProfileInput | null;
+  gscProperty: string | null;
+  gscConnectionId: string | null;
+  sync: {
+    status: SyncStatus;
+    error: string | null;
+    lastSyncedAt: string | null;
+    /** Days with data stored, of the days Search Console keeps (about 486). */
+    daysStored: number;
+    oldestDate: string | null;
+    newestDate: string | null;
+  };
+  last28Days: { clicks: number; impressions: number } | null;
+  createdAt: string;
+}
+
+export interface GoogleConnectionResponse {
+  id: string;
+  email: string | null;
+  status: "active" | "error" | "revoked";
+  createdAt: string;
+}
+
+export interface GscPropertyResponse {
+  property: string;
+  permission: string;
+}

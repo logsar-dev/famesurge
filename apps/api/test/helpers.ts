@@ -4,7 +4,7 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { schema } from "@famesurge/db";
 import { createApp } from "../src/app";
-import type { Bindings, Db } from "../src/env";
+import type { Bindings, Db, SyncMessage } from "../src/env";
 import { createSession } from "../src/lib/session";
 import { newId } from "../src/lib/crypto";
 
@@ -19,7 +19,20 @@ export const env: Bindings = {
   TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
   SESSION_SECRET: "test-session-secret",
   COOKIE_SECURE: "false",
+  GSC_QUEUE: undefined as unknown as Queue<SyncMessage>,
 };
+
+/** A queue that records what was sent. */
+export function fakeQueue() {
+  const sent: SyncMessage[] = [];
+  const queue = {
+    send: async (body: SyncMessage) => void sent.push(body),
+    sendBatch: async (msgs: Iterable<{ body: SyncMessage }>) => {
+      for (const m of msgs) sent.push(m.body);
+    },
+  } as unknown as Queue<SyncMessage>;
+  return { queue, sent };
+}
 
 /** A fresh in-memory database with every migration applied. */
 export function makeDb(): Db {
@@ -37,11 +50,13 @@ export function makeDb(): Db {
 export function setup(fetcher?: typeof fetch) {
   const db = makeDb();
   const app = createApp({ getDb: () => db, fetcher });
+  const { queue, sent } = fakeQueue();
+  const testEnv: Bindings = { ...env, GSC_QUEUE: queue };
   const request = (path: string, init: RequestInit & { cookie?: string } = {}) => {
     const headers = new Headers(init.headers);
     if (init.cookie) headers.set("cookie", init.cookie);
     if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
-    return app.request(path, { ...init, headers }, env);
+    return app.request(path, { ...init, headers }, testEnv);
   };
   const signIn = async (email: string) => {
     const id = newId();
@@ -49,5 +64,5 @@ export function setup(fetcher?: typeof fetch) {
     const token = await createSession(db, id, "vitest");
     return { id, cookie: `fs_session=${token}` };
   };
-  return { db, app, request, signIn };
+  return { db, app, request, signIn, sent, env: testEnv };
 }

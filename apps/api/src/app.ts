@@ -1,4 +1,6 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { and, eq } from "drizzle-orm";
+import { can, type Role } from "@famesurge/shared";
 import { cors } from "hono/cors";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
@@ -6,8 +8,8 @@ import { drizzle } from "drizzle-orm/d1";
 import { HTTPException } from "hono/http-exception";
 import { schema } from "@famesurge/db";
 import type { AppEnv, Bindings, Db } from "./env";
-import { randomToken, sha256Base64Url, sign, verify } from "./lib/crypto";
-import { buildAuthUrl, exchangeCode } from "./lib/google";
+import { encryptSecret, newId, randomToken, sha256Base64Url, sign, verify } from "./lib/crypto";
+import { GSC_SCOPES, SIGN_IN_SCOPES, buildAuthUrl, exchangeCode } from "./lib/google";
 import { SESSION_COOKIE, SESSION_TTL_MS, createSession, deleteSession, getSessionUser } from "./lib/session";
 import { workspaceRoutes } from "./routes/workspaces";
 import { meRoute } from "./routes/me";
@@ -15,6 +17,15 @@ import { upsertGoogleUser } from "./lib/users";
 
 const OAUTH_COOKIE = "fs_oauth";
 const OAUTH_TTL_S = 600;
+
+async function membershipRole(db: Db, workspaceId: string, userId: string): Promise<Role | null> {
+  const rows = await db
+    .select({ role: schema.memberships.role })
+    .from(schema.memberships)
+    .where(and(eq(schema.memberships.workspaceId, workspaceId), eq(schema.memberships.userId, userId)))
+    .limit(1);
+  return rows[0]?.role ?? null;
+}
 
 export interface AppDeps {
   /** Override the database (tests use better-sqlite3). */
@@ -51,6 +62,7 @@ export function createApp(deps: AppDeps = {}) {
 
   app.use("*", async (c, next) => {
     c.set("db", getDb(c.env));
+    c.set("fetcher", fetcher);
     await next();
   });
 
@@ -63,11 +75,14 @@ export function createApp(deps: AppDeps = {}) {
     path: "/",
   });
 
-  // --- Google sign-in ---------------------------------------------------
-  app.get("/auth/google/start", async (c) => {
+  // --- Google sign-in, and connecting Google for Search Console -------
+  // Both use the one registered redirect URI. The signed state cookie says which flow it is:
+  //   "<state>.<verifier>.s"                         sign in
+  //   "<state>.<verifier>.c.<workspaceId>.<siteId?>" connect Search Console to a workspace
+  const startOAuth = async (c: Context<AppEnv>, payloadTail: string, scopes: string[], offline: boolean, loginHint?: string) => {
     const state = randomToken(16);
     const verifier = randomToken(32);
-    setCookie(c, OAUTH_COOKIE, await sign(`${state}.${verifier}`, c.env.SESSION_SECRET), {
+    setCookie(c, OAUTH_COOKIE, await sign(`${state}.${verifier}.${payloadTail}`, c.env.SESSION_SECRET), {
       ...cookieOpts(c.env),
       maxAge: OAUTH_TTL_S,
       path: "/auth/google",
@@ -78,45 +93,99 @@ export function createApp(deps: AppDeps = {}) {
         redirectUri: `${c.env.API_URL}/auth/google/callback`,
         state,
         codeChallenge: await sha256Base64Url(verifier),
+        scopes,
+        offline,
+        loginHint,
       }),
     );
+  };
+
+  app.get("/auth/google/start", (c) => startOAuth(c, "s", SIGN_IN_SCOPES, false));
+
+  app.get("/auth/google/connect", async (c) => {
+    const back = (q: string) => c.redirect(`${c.env.APP_URL}/?${q}`);
+    const token = getCookie(c, SESSION_COOKIE);
+    const user = token ? await getSessionUser(c.get("db"), token) : null;
+    if (!user) return c.redirect(`${c.env.APP_URL}/sign-in`);
+    const workspaceId = c.req.query("workspace") ?? "";
+    const siteId = c.req.query("site") ?? "";
+    if (!/^[\w-]{1,64}$/.test(workspaceId) || !/^[\w-]{0,64}$/.test(siteId)) return back("google=error");
+    const role = await membershipRole(c.get("db"), workspaceId, user.id);
+    if (!role || !can(role, "sites.manage")) return back("google=forbidden");
+    return startOAuth(c, `c.${workspaceId}.${siteId}`, GSC_SCOPES, true, user.email);
   });
 
   app.get("/auth/google/callback", async (c) => {
-    const fail = (reason: string) => c.redirect(`${c.env.APP_URL}/sign-in?error=${encodeURIComponent(reason)}`);
     const raw = getCookie(c, OAUTH_COOKIE);
     deleteCookie(c, OAUTH_COOKIE, { path: "/auth/google" });
+    const payload = raw ? await verify(raw, c.env.SESSION_SECRET) : null;
+    const [expectedState, verifier, mode, workspaceId, siteId] = (payload ?? "").split(".");
+    const connecting = mode === "c";
+    const fail = (reason: string) =>
+      connecting
+        ? c.redirect(`${c.env.APP_URL}/${siteId ? `sites/${siteId}` : ""}?google=${encodeURIComponent(reason)}`)
+        : c.redirect(`${c.env.APP_URL}/sign-in?error=${encodeURIComponent(reason)}`);
+
     if (c.req.query("error")) return fail("cancelled");
     const code = c.req.query("code");
-    const state = c.req.query("state");
-    const payload = raw ? await verify(raw, c.env.SESSION_SECRET) : null;
-    if (!code || !state || !payload) return fail("expired");
-    const [expectedState, verifier] = payload.split(".");
-    if (state !== expectedState || !verifier) return fail("expired");
+    if (!code || !payload || !verifier || c.req.query("state") !== expectedState) return fail("expired");
 
-    let profile;
+    let result;
     try {
-      profile = await exchangeCode(
-        {
-          clientId: c.env.GOOGLE_CLIENT_ID,
-          clientSecret: c.env.GOOGLE_CLIENT_SECRET,
-          redirectUri: `${c.env.API_URL}/auth/google/callback`,
-          code,
-          codeVerifier: verifier,
-        },
+      result = await exchangeCode(
+        { clientId: c.env.GOOGLE_CLIENT_ID, clientSecret: c.env.GOOGLE_CLIENT_SECRET, redirectUri: `${c.env.API_URL}/auth/google/callback`, code, codeVerifier: verifier },
         fetcher,
       );
     } catch (err) {
-      console.error("google sign-in failed", err);
+      console.error("google oauth failed", err);
       return fail("google");
     }
-    if (!profile.emailVerified) return fail("unverified");
-
     const db = c.get("db");
-    const user = await upsertGoogleUser(db, profile);
-    const token = await createSession(db, user.id, c.req.header("user-agent") ?? null);
-    setCookie(c, SESSION_COOKIE, token, { ...cookieOpts(c.env), maxAge: SESSION_TTL_MS / 1000 });
-    return c.redirect(`${c.env.APP_URL}/`);
+
+    if (!connecting) {
+      if (!result.profile.emailVerified) return fail("unverified");
+      const user = await upsertGoogleUser(db, result.profile);
+      const token = await createSession(db, user.id, c.req.header("user-agent") ?? null);
+      setCookie(c, SESSION_COOKIE, token, { ...cookieOpts(c.env), maxAge: SESSION_TTL_MS / 1000 });
+      return c.redirect(`${c.env.APP_URL}/`);
+    }
+
+    // Connecting: the person must still be signed in and allowed to manage sites.
+    const session = getCookie(c, SESSION_COOKIE);
+    const user = session ? await getSessionUser(db, session) : null;
+    if (!user || !workspaceId) return fail("expired");
+    const role = await membershipRole(db, workspaceId, user.id);
+    if (!role || !can(role, "sites.manage")) return fail("forbidden");
+    if (!result.scopes.includes(GSC_SCOPES[2]!)) return fail("scope");
+    if (!result.refreshToken) return fail("google");
+
+    const secretCiphertext = await encryptSecret(result.refreshToken, c.env.TOKEN_ENCRYPTION_KEY);
+    const existing = await db
+      .select({ id: schema.connections.id })
+      .from(schema.connections)
+      .where(and(eq(schema.connections.workspaceId, workspaceId), eq(schema.connections.kind, "google"), eq(schema.connections.accountLabel, result.profile.email)))
+      .limit(1);
+    if (existing[0]) {
+      await db
+        .update(schema.connections)
+        .set({ secretCiphertext, status: "active", scopes: result.scopes.join(" "), lastOkAt: Date.now() })
+        .where(eq(schema.connections.id, existing[0].id));
+      // Sites that broke because the old grant expired can sync again.
+      await db.update(schema.sites).set({ syncStatus: "ok", syncError: null }).where(and(eq(schema.sites.gscConnectionId, existing[0].id), eq(schema.sites.syncStatus, "error")));
+    } else {
+      await db.insert(schema.connections).values({
+        id: newId(),
+        workspaceId,
+        kind: "google",
+        accountLabel: result.profile.email,
+        secretCiphertext,
+        scopes: result.scopes.join(" "),
+        status: "active",
+        lastOkAt: Date.now(),
+        createdAt: Date.now(),
+      });
+    }
+    return c.redirect(`${c.env.APP_URL}/${siteId ? `sites/${siteId}` : ""}?google=connected`);
   });
 
   app.post("/auth/sign-out", async (c) => {
@@ -142,7 +211,7 @@ export function createApp(deps: AppDeps = {}) {
   app.notFound((c) => c.json({ error: { code: "not_found", message: "This endpoint doesn't exist" } }, 404));
   app.onError((err, c) => {
     if (err instanceof HTTPException) {
-      const codes: Record<number, string> = { 400: "bad_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found", 409: "conflict" };
+      const codes: Record<number, string> = { 400: "bad_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found", 409: "conflict", 502: "upstream" };
       const code = codes[err.status] ?? "error";
       return c.json({ error: { code, message: err.message } }, err.status);
     }

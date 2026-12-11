@@ -21,6 +21,13 @@
     { "binding": "DB", "database_name": "famesurge-prod", "database_id": "0940bf77-937c-47ed-9500-7e382eea1063", "migrations_dir": "migrations" }
   ],
   "routes": [{ "pattern": "api.famesurge.com", "custom_domain": true }],
+  // Create once with: npx wrangler queues create famesurge-gsc-sync
+  "queues": {
+    "producers": [{ "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync" }],
+    "consumers": [{ "queue": "famesurge-gsc-sync", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 6, "max_concurrency": 3 }]
+  },
+  // Daily Search Console sync, 04:17 UTC.
+  "triggers": { "crons": ["17 4 * * *"] },
   "env": {
     "staging": {
       "name": "famesurge-api-staging",
@@ -33,7 +40,12 @@
       "d1_databases": [
         { "binding": "DB", "database_name": "famesurge-staging", "database_id": "8216c559-3ac7-4dbd-be19-a22f7b4cb5c1", "migrations_dir": "migrations" }
       ],
-      "routes": [{ "pattern": "staging-api.famesurge.com", "custom_domain": true }]
+      "routes": [{ "pattern": "staging-api.famesurge.com", "custom_domain": true }],
+      "queues": {
+        "producers": [{ "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync-staging" }],
+        "consumers": [{ "queue": "famesurge-gsc-sync-staging", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 6, "max_concurrency": 3 }]
+      },
+      "triggers": { "crons": ["17 4 * * *"] }
     }
   }
 }

@@ -19,6 +19,7 @@ pnpm install
 cp apps/api/.dev.vars.example apps/api/.dev.vars   # then fill it in (see below)
 pnpm db:migrate:local
 pnpm dev                                            # API on :8787, dashboard on :5173
+# Trigger the daily sync locally: npx wrangler dev --test-scheduled, then open /__scheduled
 ```
 
 In `apps/api/.dev.vars`, set `TOKEN_ENCRYPTION_KEY` and `SESSION_SECRET` to the output of `openssl rand -base64 32`, and set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` from the "FameSurge Web" OAuth client in the `famesurge-app` Google Cloud project. `.dev.vars` is git-ignored; never commit it.
@@ -43,7 +44,16 @@ Edit `packages/db/src/schema.ts`, then `pnpm db:generate` and commit the new SQL
    npx wrangler secret put TOKEN_ENCRYPTION_KEY   # openssl rand -base64 32
    npx wrangler secret put SESSION_SECRET         # openssl rand -base64 32
    ```
-4. `pnpm --filter @famesurge/api db:migrate:production && pnpm --filter @famesurge/api deploy && pnpm --filter @famesurge/web deploy`
+4. Create the sync queue once: `npx wrangler queues create famesurge-gsc-sync` (and `famesurge-gsc-sync-staging`).
+5. `pnpm --filter @famesurge/api db:migrate:production && pnpm --filter @famesurge/api deploy && pnpm --filter @famesurge/web deploy`
+
+## Search Console sync
+
+- Connecting Google asks only for `webmasters.readonly`. The refresh token is encrypted and stored in `connections`.
+- Linking a property queues one message per day for the last 486 days (Search Console's 16 months). The daily cron (04:17 UTC) re-queues the last 7 days for every linked site.
+- Each message stores that day's totals (`gsc_totals`) and up to 10,000 page + query rows (`gsc_rows`), replacing what was there.
+- Rate limits and Google outages retry with backoff. A revoked or expired grant marks the site "Needs attention" until someone reconnects.
+- While the Google app is in **Testing** mode, Google expires refresh tokens after 7 days. Publish the app to keep syncs running.
 
 After that, pushes to `main` deploy through GitHub Actions once `DEPLOY_ENABLED`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set on the repository.
 
