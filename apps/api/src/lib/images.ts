@@ -1,7 +1,11 @@
 import type { Bindings } from "../env";
 import { LlmError, streamText, type Usage } from "./llm";
 
-export const DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+/** FLUX.2 [klein] 9B: wide images, about 1.5 cents each. FLUX.1 [schnell] is cheaper but square only. */
+export const DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-9b";
+
+/** Featured images near the 1.91:1 social-card shape; images inside articles at 16:10. Multiples of 32. */
+export const IMAGE_SIZES = { featured: { width: 1216, height: 640 }, inline: { width: 1024, height: 640 } } as const;
 
 type Kind = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
 const EXT: Record<Kind, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
@@ -141,14 +145,27 @@ const PLACEHOLDER_PNG =
 export class ImageGenError extends Error {}
 
 /** Draws the image with Workers AI. Returns JPEG or PNG bytes. */
-export async function drawImage(env: Bindings, prompt: string): Promise<Uint8Array> {
+export async function drawImage(env: Bindings, prompt: string, purpose: keyof typeof IMAGE_SIZES = "featured"): Promise<Uint8Array> {
   if (env.IMAGE_PROVIDER === "placeholder") return Uint8Array.from(atob(PLACEHOLDER_PNG), (c) => c.charCodeAt(0));
   if (!env.AI) throw new ImageGenError("Image generation isn't set up: the Workers AI binding is missing.");
+  const model = env.IMAGE_MODEL || DEFAULT_IMAGE_MODEL;
+  const size = IMAGE_SIZES[purpose];
   let out: { image?: string };
   try {
-    out = (await env.AI.run((env.IMAGE_MODEL || DEFAULT_IMAGE_MODEL) as Parameters<Ai["run"]>[0], { prompt: prompt.slice(0, 2048), steps: 6 } as never)) as {
-      image?: string;
-    };
+    if (model.includes("flux-2")) {
+      // FLUX.2 models take a multipart form. Steps are fixed by the model.
+      const form = new FormData();
+      form.append("prompt", prompt.slice(0, 2048));
+      form.append("width", String(size.width));
+      form.append("height", String(size.height));
+      const encoded = new Response(form);
+      out = (await env.AI.run(model as Parameters<Ai["run"]>[0], {
+        multipart: { body: encoded.body, contentType: encoded.headers.get("content-type") ?? "multipart/form-data" },
+      } as never)) as { image?: string };
+    } else {
+      // FLUX.1 [schnell] and similar: JSON input, square output.
+      out = (await env.AI.run(model as Parameters<Ai["run"]>[0], { prompt: prompt.slice(0, 2048), steps: 6 } as never)) as { image?: string };
+    }
   } catch (err) {
     console.error("workers ai image failed", err);
     throw new ImageGenError("The image service didn't respond. Try again in a moment.");

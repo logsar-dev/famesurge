@@ -21,6 +21,7 @@ const PNG_16x9 = Uint8Array.from(
 function fakeServices(opts: { aiFails?: boolean } = {}) {
   const claude: Array<{ system: string; prompt: string }> = [];
   const drawn: string[] = [];
+  const sizes: Array<{ model: string; width: string | null; height: string | null }> = [];
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!String(input).includes("anthropic")) return new Response("no", { status: 500 });
     const body = JSON.parse(String(init?.body)) as { system: string; messages: Array<{ content: string }> };
@@ -34,13 +35,17 @@ function fakeServices(opts: { aiFails?: boolean } = {}) {
     return new Response(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
   }) as typeof fetch;
   const ai = {
-    run: async (_model: string, input: { prompt: string }) => {
-      drawn.push(input.prompt);
+    run: async (model: string, input: { prompt?: string; multipart?: { body: ReadableStream; contentType: string } }) => {
+      if (input.multipart) {
+        const form = await new Response(input.multipart.body, { headers: { "content-type": input.multipart.contentType } }).formData();
+        drawn.push(String(form.get("prompt")));
+        sizes.push({ model, width: form.get("width") as string | null, height: form.get("height") as string | null });
+      } else drawn.push(input.prompt ?? "");
       if (opts.aiFails) throw new Error("capacity");
       return { image: b64(JPEG) };
     },
   } as unknown as Ai;
-  return { fetcher, ai, claude, drawn };
+  return { fetcher, ai, claude, drawn, sizes };
 }
 
 async function withPost(services = fakeServices()) {
@@ -91,6 +96,7 @@ describe("generating images", () => {
     expect(t.services.claude[0]!.system).toContain("soft watercolour illustration");
     expect(t.services.claude[0]!.system).toContain("No words, letters");
     expect(t.services.drawn[0]).toContain("No text or logos");
+    expect(t.services.sizes[0]).toEqual({ model: "@cf/black-forest-labs/flux-2-klein-9b", width: "1216", height: "640" });
     expect([...t.objects.values()][0]!.contentType).toBe("image/jpeg");
 
     const post = (await (await t.request(t.base, { cookie: t.owner.cookie })).json()) as PostResponse;
@@ -109,8 +115,17 @@ describe("generating images", () => {
     expect(res.status).toBe(201);
     expect(t.services.claude).toHaveLength(0);
     expect(t.services.drawn[0]).toBe("Close-up of gritty cactus soil in a trowel");
+    expect(t.services.sizes[0]).toMatchObject({ width: "1024", height: "640" });
     const post = (await (await t.request(t.base, { cookie: t.owner.cookie })).json()) as PostResponse;
     expect(post.featuredImage).toBeNull();
+  });
+
+  it("still supports square FLUX.1 models through IMAGE_MODEL", async () => {
+    const t = await withPost();
+    t.env.IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+    expect((await t.request(`${t.base}/images/generate`, { method: "POST", cookie: t.owner.cookie, body: json({ purpose: "featured" }) })).status).toBe(201);
+    expect(t.services.sizes).toHaveLength(0);
+    expect(t.services.drawn).toHaveLength(1);
   });
 
   it("gives the image back to the daily allowance when drawing fails", async () => {
