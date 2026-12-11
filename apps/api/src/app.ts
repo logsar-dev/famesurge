@@ -45,7 +45,7 @@ export function createApp(deps: AppDeps = {}) {
     cors({
       origin: (origin) => (origin === c.env.APP_URL ? origin : null),
       credentials: true,
-      allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+      allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: ["content-type"],
       maxAge: 600,
     })(c, next),

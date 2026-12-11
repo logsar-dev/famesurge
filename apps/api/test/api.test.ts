@@ -157,3 +157,18 @@ describe("workspaces and roles", () => {
     expect((await request(`/workspaces/${ws.id}`, { cookie: owner.cookie })).status).toBe(404);
   });
 });
+
+describe("CORS", () => {
+  it("allows every method the dashboard uses from the dashboard origin", async () => {
+    const { request } = setup();
+    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+      const res = await request("/workspaces/x/sites/y/gsc", {
+        method: "OPTIONS",
+        headers: { origin: APP_URL, "access-control-request-method": method, "access-control-request-headers": "content-type" },
+      });
+      expect(res.headers.get("access-control-allow-origin")).toBe(APP_URL);
+      expect(res.headers.get("access-control-allow-methods")).toContain(method);
+      expect(res.headers.get("access-control-allow-credentials")).toBe("true");
+    }
+  });
+});
