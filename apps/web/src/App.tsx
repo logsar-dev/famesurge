@@ -135,7 +135,7 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
   const [current, setCurrent] = useState<Workspace>(pick);
   const full = usePath();
   const path = full.split("?")[0]!;
-  const siteMatch = /^\/sites\/([\w-]+)(?:\/(settings|page|posts)(?:\/([\w-]+))?)?/.exec(path);
+  const siteMatch = /^\/sites\/([\w-]+)(?:\/(settings|page|posts|publishing)(?:\/([\w-]+))?)?/.exec(path);
   const view = siteMatch ? "sites" : path.startsWith("/team") ? "members" : path.startsWith("/settings") ? "settings" : "sites";
   const [creating, setCreating] = useState(false);
 
@@ -223,6 +223,8 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
                     : "posts"
                   : siteMatch[2] === "settings"
                     ? "settings"
+                    : siteMatch[2] === "publishing"
+                    ? "publishing"
                     : "performance"
             }
           />

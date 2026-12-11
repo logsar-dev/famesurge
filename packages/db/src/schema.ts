@@ -66,6 +66,10 @@ export const sites = sqliteTable(
     voiceProfile: text("voice_profile", { mode: "json" }).$type<VoiceProfile>(),
     /** The Google connection used to read this site's Search Console data. */
     gscConnectionId: text("gsc_connection_id"),
+    /** IndexNow key; the site must serve it at /<key>.txt. */
+    indexnowKey: text("indexnow_key"),
+    indexnowVerifiedAt: integer("indexnow_verified_at"),
+    language: text("language").notNull().default("en"),
     /** idle: no property linked; backfilling: first 16 months loading; ok; error: see sync_error. */
     syncStatus: text("sync_status", { enum: ["idle", "backfilling", "ok", "error"] }).notNull().default("idle"),
     syncError: text("sync_error"),
@@ -155,6 +159,18 @@ export const jobs = sqliteTable(
   (t) => ({ workspaceIdx: index("jobs_workspace_idx").on(t.workspaceId), statusIdx: index("jobs_status_idx").on(t.status) }),
 );
 
+export interface PublishedSnapshot {
+  title: string;
+  slug: string;
+  metaDescription: string;
+  content: string;
+  featuredImageId: string | null;
+  categories: string[];
+  tags: string[];
+  /** Milliseconds; when this version went live. */
+  updatedAt: number;
+}
+
 export interface PostBrief {
   keyword: string;
   audience?: string;
@@ -178,6 +194,15 @@ export const posts = sqliteTable(
     content: text("content").notNull().default(""),
     status: text("status", { enum: ["draft", "ready", "scheduled", "published"] }).notNull().default("draft"),
     featuredImageId: text("featured_image_id"),
+    categories: text("categories", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    /** What's live: frozen at publish and at "Update live article", so autosaves never leak out. */
+    published: text("published", { mode: "json" }).$type<PublishedSnapshot>(),
+    publishedAt: integer("published_at"),
+    /** Where the article lives on the site, reported by a webhook reply, the Content API or WordPress. */
+    liveUrl: text("live_url"),
+    /** The post's ID in an outside CMS such as WordPress. */
+    externalIds: text("external_ids", { mode: "json" }).$type<Record<string, string>>().notNull().default(sql`'{}'`),
     createdBy: text("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
     updatedAt: integer("updated_at").notNull(),
@@ -237,4 +262,68 @@ export const images = sqliteTable(
     createdAt: createdAt(),
   },
   (t) => ({ postIdx: index("images_post_idx").on(t.postId), siteIdx: index("images_site_idx").on(t.siteId), keyIdx: uniqueIndex("images_key_idx").on(t.key) }),
+);
+
+/**
+ * Where a site's articles go when published: a signed webhook or a WordPress site.
+ * `secretCiphertext` holds the webhook signing secret or the WordPress application password, AES-GCM encrypted.
+ */
+export const destinations = sqliteTable(
+  "destinations",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["webhook", "wordpress"] }).notNull(),
+    url: text("url").notNull(),
+    /** WordPress username; empty for webhooks. */
+    username: text("username").notNull().default(""),
+    secretCiphertext: text("secret_ciphertext").notNull(),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => ({ siteIdx: index("destinations_site_idx").on(t.siteId) }),
+);
+
+/** One attempt-tracked send of one event to one destination. Retries reuse the row and the event ID. */
+export const deliveries = sqliteTable(
+  "deliveries",
+  {
+    id: text("id").primaryKey(),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    destinationId: text("destination_id").notNull().references(() => destinations.id, { onDelete: "cascade" }),
+    postId: text("post_id"),
+    eventId: text("event_id").notNull(),
+    eventType: text("event_type", { enum: ["post.published", "post.updated", "post.unpublished", "post.deleted", "ping"] }).notNull(),
+    payload: text("payload").notNull(),
+    status: text("status", { enum: ["pending", "succeeded", "failed"] }).notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    lastStatus: integer("last_status"),
+    lastError: text("last_error"),
+    responseMs: integer("response_ms"),
+    nextAttemptAt: integer("next_attempt_at"),
+    createdAt: createdAt(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => ({ siteIdx: index("deliveries_site_idx").on(t.siteId, t.createdAt), destIdx: index("deliveries_destination_idx").on(t.destinationId) }),
+);
+
+/** Content API keys. Only a SHA-256 hash is stored; the key is shown once. */
+export const apiKeys = sqliteTable(
+  "api_keys",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** The first characters, shown so people can tell keys apart. */
+    prefix: text("prefix").notNull(),
+    hash: text("hash").notNull(),
+    scopes: text("scopes", { mode: "json" }).$type<string[]>().notNull(),
+    lastUsedAt: integer("last_used_at"),
+    revokedAt: integer("revoked_at"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => ({ hashIdx: uniqueIndex("api_keys_hash_idx").on(t.hash), siteIdx: index("api_keys_site_idx").on(t.siteId) }),
 );

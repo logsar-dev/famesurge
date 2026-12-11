@@ -22,6 +22,9 @@ import { draftPrompt, outlinePrompt, parseDraft, type LinkCandidate, type SiteCo
 import { newestDate, rangeEnding } from "../lib/performance";
 import { recordUsage, releaseGeneration, reserveGeneration } from "../lib/usage";
 import { deleteImageObjects, imageRoutes, loadImage, presentImage } from "./images";
+import { emitEvent, pingIndexNow } from "../lib/publish";
+import { presentDelivery } from "./publishing";
+import type { PublishResult } from "@famesurge/shared";
 
 /** Mounted at /workspaces/:workspaceId/sites/:siteId/posts. */
 export const postRoutes = new Hono<AppEnv>();
@@ -55,8 +58,28 @@ async function present(c: Context<AppEnv>, p: PostRow): Promise<PostResponse> {
   return { ...base(p), featuredImage: img ? presentImage(c.env, img) : null };
 }
 
+/** True when the editor holds changes that the live version doesn't have yet. */
+function unpublishedChanges(p: PostRow): boolean {
+  const s = p.published;
+  if (!s || p.status !== "published") return false;
+  return (
+    s.title !== p.title ||
+    s.slug !== p.slug ||
+    s.metaDescription !== p.metaDescription ||
+    s.content !== p.content ||
+    s.featuredImageId !== p.featuredImageId ||
+    JSON.stringify(s.categories) !== JSON.stringify(p.categories) ||
+    JSON.stringify(s.tags) !== JSON.stringify(p.tags)
+  );
+}
+
 const base = (p: PostRow): Omit<PostResponse, "featuredImage"> => ({
   id: p.id,
+  categories: p.categories,
+  tags: p.tags,
+  publishedAt: p.status === "published" && p.publishedAt ? iso(p.publishedAt) : null,
+  liveUrl: p.status === "published" ? p.liveUrl : null,
+  hasUnpublishedChanges: unpublishedChanges(p),
   siteId: p.siteId,
   title: p.title,
   slug: p.slug,
@@ -122,9 +145,11 @@ postRoutes.get("/:postId", async (c) => {
 postRoutes.patch("/:postId", async (c) => {
   requirePermission(c, "posts.write");
   const input = await body(c, updatePostSchema);
-  if (input.status === "scheduled" || input.status === "published") requirePermission(c, "posts.publish");
   const site = await loadSite(c);
   const post = await loadPost(c, site.id);
+  if (post.status === "published" && input.status) {
+    throw new HTTPException(409, { message: "This article is live. Unpublish it first to move it back to draft." });
+  }
   if (input.featuredImageId && !(await loadImage(c.get("db"), c.get("workspaceId"), site.id, input.featuredImageId))) {
     throw new HTTPException(400, { message: "That image doesn't belong to this site" });
   }
@@ -141,7 +166,11 @@ postRoutes.delete("/:postId", async (c) => {
   requirePermission(c, "posts.write");
   const site = await loadSite(c);
   const post = await loadPost(c, site.id);
-  if (post.status === "published") requirePermission(c, "posts.publish");
+  if (post.status === "published") {
+    requirePermission(c, "posts.publish");
+    await emitEvent(c.env, c.get("db"), site, post, "post.deleted");
+    if (post.liveUrl) await pingIndexNow(site, [post.liveUrl], c.get("fetcher"));
+  }
   // The article's images go with it.
   const imgs = await c.get("db").select({ key: schema.images.key }).from(schema.images).where(eq(schema.images.postId, post.id));
   await c.get("db").delete(schema.images).where(eq(schema.images.postId, post.id));
@@ -363,6 +392,57 @@ postRoutes.post("/:postId/draft", async (c) => {
     const versionId = await saveVersion(db, { id: post.id, ...next }, "ai_draft", userId);
     await send({ done: true, versionId });
   });
+});
+
+// --- Publishing ------------------------------------------------------------
+
+/**
+ * Publishes the article, or sends the editor's latest version if it's already live. Freezes a snapshot,
+ * so later autosaves don't reach the site until this is called again.
+ */
+postRoutes.post("/:postId/publish", async (c) => {
+  requirePermission(c, "posts.publish");
+  const db = c.get("db");
+  const site = await loadSite(c);
+  const post = await loadPost(c, site.id);
+  if (!post.title.trim()) throw new HTTPException(400, { message: "Add a title before publishing." });
+  if (!post.slug.trim()) throw new HTTPException(400, { message: "Add a URL slug before publishing." });
+  if (!post.content.trim()) throw new HTTPException(400, { message: "The article is empty." });
+  const wasLive = post.status === "published" && !!post.published;
+  const now = Date.now();
+  const snapshot = {
+    title: post.title.trim(),
+    slug: post.slug,
+    metaDescription: post.metaDescription.trim(),
+    content: post.content,
+    featuredImageId: post.featuredImageId,
+    categories: post.categories,
+    tags: post.tags,
+    updatedAt: now,
+  };
+  await db
+    .update(schema.posts)
+    .set({ status: "published", published: snapshot, publishedAt: wasLive ? post.publishedAt : now, updatedAt: now })
+    .where(eq(schema.posts.id, post.id));
+  const fresh = await loadPost(c, site.id);
+  const rows = await emitEvent(c.env, db, site, fresh, wasLive ? "post.updated" : "post.published");
+  if (wasLive && fresh.liveUrl) await pingIndexNow(site, [fresh.liveUrl], c.get("fetcher"));
+  const res: PublishResult = { post: await present(c, fresh), deliveries: rows.map((r) => presentDelivery(r, fresh.title)) };
+  return c.json(res);
+});
+
+postRoutes.post("/:postId/unpublish", async (c) => {
+  requirePermission(c, "posts.publish");
+  const db = c.get("db");
+  const site = await loadSite(c);
+  const post = await loadPost(c, site.id);
+  if (post.status !== "published") throw new HTTPException(409, { message: "This article isn't live." });
+  const rows = await emitEvent(c.env, db, site, post, "post.unpublished");
+  if (post.liveUrl) await pingIndexNow(site, [post.liveUrl], c.get("fetcher"));
+  await db.update(schema.posts).set({ status: "draft", published: null, updatedAt: Date.now() }).where(eq(schema.posts.id, post.id));
+  const fresh = await loadPost(c, site.id);
+  const res: PublishResult = { post: await present(c, fresh), deliveries: rows.map((r) => presentDelivery(r, fresh.title)) };
+  return c.json(res);
 });
 
 postRoutes.route("/:postId/images", imageRoutes);

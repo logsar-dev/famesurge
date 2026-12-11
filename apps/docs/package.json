@@ -1,0 +1,19 @@
+{
+  "name": "@famesurge/docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsx build.ts",
+    "deploy": "tsx build.ts && wrangler deploy --env=\"\""
+  },
+  "dependencies": {
+    "@famesurge/shared": "workspace:*",
+    "marked": "^15"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "wrangler": "^4.50.0"
+  }
+}

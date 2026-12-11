@@ -3,6 +3,14 @@ import type {
   CreateSiteInput,
   GoogleConnectionResponse,
   AiUsageResponse,
+  ApiKeyCreated,
+  ApiKeyResponse,
+  CreateDestinationInput,
+  DeliveryResponse,
+  DestinationCreated,
+  DestinationResponse,
+  IndexNowResponse,
+  PublishResult,
   Brief,
   CannibalizationResponse,
   GenerateImageInput,
@@ -112,6 +120,27 @@ export const api = {
     call<ImageResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/${id}`, send("PATCH", { alt })),
   deleteImage: (ws: string, site: string, post: string, id: string) =>
     call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/${id}`, send("DELETE")),
+
+  publish: (ws: string, site: string, post: string) => call<PublishResult>(`/workspaces/${ws}/sites/${site}/posts/${post}/publish`, send("POST")),
+  unpublish: (ws: string, site: string, post: string) => call<PublishResult>(`/workspaces/${ws}/sites/${site}/posts/${post}/unpublish`, send("POST")),
+  destinations: (ws: string, site: string) => call<DestinationResponse[]>(`/workspaces/${ws}/sites/${site}/publishing/destinations`),
+  addDestination: (ws: string, site: string, input: CreateDestinationInput) =>
+    call<DestinationCreated>(`/workspaces/${ws}/sites/${site}/publishing/destinations`, send("POST", input)),
+  setDestinationActive: (ws: string, site: string, id: string, active: boolean) =>
+    call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/publishing/destinations/${id}`, send("PATCH", { active })),
+  rotateSecret: (ws: string, site: string, id: string) =>
+    call<{ signingSecret: string }>(`/workspaces/${ws}/sites/${site}/publishing/destinations/${id}/rotate`, send("POST")),
+  deleteDestination: (ws: string, site: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/publishing/destinations/${id}`, send("DELETE")),
+  testDestination: (ws: string, site: string, id: string) =>
+    call<DeliveryResponse>(`/workspaces/${ws}/sites/${site}/publishing/destinations/${id}/test`, send("POST")),
+  deliveries: (ws: string, site: string) => call<DeliveryResponse[]>(`/workspaces/${ws}/sites/${site}/publishing/deliveries`),
+  retryDelivery: (ws: string, site: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/publishing/deliveries/${id}/retry`, send("POST")),
+  apiKeys: (ws: string, site: string) => call<ApiKeyResponse[]>(`/workspaces/${ws}/sites/${site}/publishing/api-keys`),
+  createApiKey: (ws: string, site: string, name: string, scopes: string[]) =>
+    call<ApiKeyCreated>(`/workspaces/${ws}/sites/${site}/publishing/api-keys`, send("POST", { name, scopes })),
+  revokeApiKey: (ws: string, site: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/publishing/api-keys/${id}`, send("DELETE")),
+  indexNow: (ws: string, site: string) => call<IndexNowResponse>(`/workspaces/${ws}/sites/${site}/publishing/indexnow`),
+  verifyIndexNow: (ws: string, site: string) => call<IndexNowResponse>(`/workspaces/${ws}/sites/${site}/publishing/indexnow/verify`, send("POST")),
 
   googleConnections: (ws: string) => call<GoogleConnectionResponse[]>(`/workspaces/${ws}/google/connections`),
   gscProperties: (ws: string, connectionId: string) => call<GscPropertyResponse[]>(`/workspaces/${ws}/google/connections/${connectionId}/properties`),

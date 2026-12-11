@@ -22,10 +22,19 @@
   ],
   "routes": [{ "pattern": "api.famesurge.com", "custom_domain": true }],
   // Create once with: npx wrangler queues create famesurge-gsc-sync
+  // Create once with: npx wrangler queues create famesurge-deliveries
   "queues": {
-    "producers": [{ "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync" }],
-    "consumers": [{ "queue": "famesurge-gsc-sync", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 6, "max_concurrency": 3 }]
+    "producers": [
+      { "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync" },
+      { "binding": "DELIVERY_QUEUE", "queue": "famesurge-deliveries" }
+    ],
+    "consumers": [
+      { "queue": "famesurge-gsc-sync", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 6, "max_concurrency": 3 },
+      { "queue": "famesurge-deliveries", "max_batch_size": 5, "max_batch_timeout": 2, "max_retries": 2, "max_concurrency": 5 }
+    ]
   },
+  // Content API: 600 requests a minute per key.
+  "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }],
   // Article images. Create once with: npx wrangler r2 bucket create famesurge-images
   "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "famesurge-images" }],
   // Workers AI draws article images (FLUX.1 [schnell] by default; override with IMAGE_MODEL).
@@ -39,8 +48,14 @@
       "name": "famesurge-api-local",
       "d1_databases": [{ "binding": "DB", "database_name": "famesurge-prod", "database_id": "0940bf77-937c-47ed-9500-7e382eea1063", "migrations_dir": "migrations" }],
       "queues": {
-        "producers": [{ "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync" }],
-        "consumers": [{ "queue": "famesurge-gsc-sync", "max_batch_size": 10, "max_batch_timeout": 5 }]
+        "producers": [
+          { "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync" },
+          { "binding": "DELIVERY_QUEUE", "queue": "famesurge-deliveries" }
+        ],
+        "consumers": [
+          { "queue": "famesurge-gsc-sync", "max_batch_size": 10, "max_batch_timeout": 5 },
+          { "queue": "famesurge-deliveries", "max_batch_size": 5, "max_batch_timeout": 1 }
+        ]
       },
       "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "famesurge-images" }],
       "triggers": { "crons": ["17 4 * * *"] }
@@ -58,9 +73,16 @@
       ],
       "routes": [{ "pattern": "staging-api.famesurge.com", "custom_domain": true }],
       "queues": {
-        "producers": [{ "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync-staging" }],
-        "consumers": [{ "queue": "famesurge-gsc-sync-staging", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 6, "max_concurrency": 3 }]
+        "producers": [
+          { "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync-staging" },
+          { "binding": "DELIVERY_QUEUE", "queue": "famesurge-deliveries-staging" }
+        ],
+        "consumers": [
+          { "queue": "famesurge-gsc-sync-staging", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 6, "max_concurrency": 3 },
+          { "queue": "famesurge-deliveries-staging", "max_batch_size": 5, "max_batch_timeout": 2, "max_retries": 2, "max_concurrency": 5 }
+        ]
       },
+      "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } }],
       "triggers": { "crons": ["17 4 * * *"] },
       "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "famesurge-images-staging" }],
       "ai": { "binding": "AI" }

@@ -232,6 +232,9 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
   const pending = useRef<UpdatePostInput>({});
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const write = can(ws.role, "posts.write");
+  const publisher = can(ws.role, "posts.publish");
+  const [publishing, setPublishing] = useState(false);
+  const [published, setPublished] = useState<string | null>(null);
   const base = `/workspaces/${ws.id}/sites/${site.id}/posts/${postId}`;
 
   const refreshSide = useCallback(() => {
@@ -311,6 +314,45 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
     }
   };
 
+  const publish = async () => {
+    if (!post) return;
+    const failing = seoChecks(post, site.url).filter((c) => c.status === "fail");
+    if (failing.length && !confirm(`${failing.length} SEO check${failing.length > 1 ? "s" : ""} failed (${failing.map((f) => f.label).join(", ")}). Publish anyway?`)) return;
+    if (post.status !== "published" && !confirm(`Publish “${post.title || "Untitled"}” to ${site.name}?`)) return;
+    await flush();
+    setPublishing(true);
+    setError(null);
+    try {
+      const r = await api.publish(ws.id, site.id, postId);
+      setPost(r.post);
+      setPublished(
+        r.deliveries.length === 0
+          ? "Published. Sites using the Content API will pick it up on their next sync."
+          : `Published. Sending to ${r.deliveries.length} destination${r.deliveries.length > 1 ? "s" : ""}; see Publishing for the delivery log.`,
+      );
+      // The live URL arrives when the site answers; check back shortly.
+      setTimeout(() => api.post(ws.id, site.id, postId).then(setPost, () => undefined), 4000);
+    } catch (e) {
+      setError(errText(e, "Couldn't publish."));
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const unpublish = async () => {
+    if (!confirm("Take this article off the site? It stays here as a draft.")) return;
+    setPublishing(true);
+    try {
+      const r = await api.unpublish(ws.id, site.id, postId);
+      setPost(r.post);
+      setPublished("Unpublished. The site has been told to take it down.");
+    } catch (e) {
+      setError(errText(e, "Couldn't unpublish."));
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const checks = useMemo(() => (post ? seoChecks(post, site.url) : []), [post, site.url]);
   if (error && !post) return <p className="notice" role="alert">{error}</p>;
   if (!post) return <p className="muted">Loading…</p>;
@@ -327,19 +369,32 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
           <span className={`save-state ${save}`} role="status">
             {save === "saved" ? "Saved" : save === "saving" ? "Saving…" : save === "unsaved" ? "Unsaved changes" : "Not saved"}
           </span>
-          <select
-            aria-label="Status"
-            value={post.status}
-            disabled={!write || post.status === "published" || post.status === "scheduled"}
-            onChange={(e) => edit({ status: e.target.value as PostStatus })}
-          >
-            <option value="draft">Draft</option>
-            <option value="ready">Ready to publish</option>
-            {(post.status === "scheduled" || post.status === "published") && <option value={post.status}>{STATUS_LABEL[post.status]}</option>}
-          </select>
+          {post.status !== "published" && (
+            <select aria-label="Status" value={post.status} disabled={!write} onChange={(e) => edit({ status: e.target.value as "draft" | "ready" })}>
+              <option value="draft">Draft</option>
+              <option value="ready">Ready to publish</option>
+            </select>
+          )}
+          {post.status === "published" && (
+            <span className="chip good">
+              ● Live{post.liveUrl ? <> · <a href={post.liveUrl} target="_blank" rel="noreferrer">view</a></> : null}
+            </span>
+          )}
+          {publisher && post.status === "published" && (
+            <button className="link small danger" disabled={publishing} onClick={unpublish}>Unpublish</button>
+          )}
+          {publisher && (post.status !== "published" || post.hasUnpublishedChanges) && (
+            <button className="btn small" disabled={publishing || !!streaming} onClick={publish}>
+              {publishing ? "Sending…" : post.status === "published" ? "Update live article" : "Publish"}
+            </button>
+          )}
         </div>
       </div>
       {error && <p className="notice" role="alert">{error}</p>}
+      {published && <p className="notice ok" role="status">{published}</p>}
+      {post.status === "published" && post.hasUnpublishedChanges && (
+        <p className="notice warn" role="status">You have changes that aren't on the site yet. Click “Update live article” to send them.</p>
+      )}
 
       <div className="writer-grid">
         <div className="writer-main">
@@ -463,6 +518,31 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
           </section>
 
           <section className="card">
+            <h2>Categories and tags</h2>
+            <label className="field">
+              <span>Categories</span>
+              <input
+                defaultValue={post.categories.join(", ")}
+                key={`c-${post.id}`}
+                disabled={!write}
+                placeholder="Plant care, Guides"
+                onBlur={(e) => edit({ categories: splitList(e.target.value, 10) })}
+              />
+            </label>
+            <label className="field">
+              <span>Tags</span>
+              <input
+                defaultValue={post.tags.join(", ")}
+                key={`t-${post.id}`}
+                disabled={!write}
+                placeholder="snake plant, repotting"
+                onBlur={(e) => edit({ tags: splitList(e.target.value, 20) })}
+              />
+              <small>Separate with commas. They're matched to the site's own categories and tags when published.</small>
+            </label>
+          </section>
+
+          <section className="card">
             <h2>Brief</h2>
             <dl className="facts one">
               <div><dt>Search</dt><dd>{post.brief.keyword}</dd></div>
@@ -577,3 +657,6 @@ function liveDraftHtml(text: string): string {
   const body = text.replace(/^\s*---[\s\S]*?(\n---\s*\n|$)/, "");
   return marked.parse(body, { async: false }) as string;
 }
+
+const splitList = (v: string, max: number) =>
+  [...new Set(v.split(",").map((x) => x.trim()).filter(Boolean))].slice(0, max).map((x) => x.slice(0, 60));

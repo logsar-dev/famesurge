@@ -231,9 +231,12 @@ export const updatePostSchema = z.object({
   metaDescription: z.string().max(400).optional(),
   outline: z.string().max(20_000).optional(),
   content: z.string().max(400_000).optional(),
-  status: z.enum(POST_STATUSES).optional(),
+  /** Publishing goes through the publish endpoints; a PATCH only moves between draft and ready. */
+  status: z.enum(["draft", "ready"]).optional(),
   brief: briefSchema.optional(),
   featuredImageId: z.string().min(1).nullable().optional(),
+  categories: z.array(z.string().trim().min(1).max(60)).max(10).optional(),
+  tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
 });
 export type UpdatePostInput = z.infer<typeof updatePostSchema>;
 
@@ -258,6 +261,13 @@ export interface PostResponse {
   content: string;
   status: PostStatus;
   featuredImage: ImageResponse | null;
+  categories: string[];
+  tags: string[];
+  /** Set while the article is live. */
+  publishedAt: string | null;
+  liveUrl: string | null;
+  /** True when the article is live and the editor holds changes not yet sent to the site. */
+  hasUnpublishedChanges: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -466,3 +476,93 @@ export function seoChecks(
   }
   return out;
 }
+
+// ---------------------------------------------------------------- Publishing
+
+export const API_SCOPES = ["content:read", "content:write"] as const;
+export type ApiScope = (typeof API_SCOPES)[number];
+
+const httpsUrl = z
+  .string()
+  .trim()
+  .url("Enter the full address, starting with https://")
+  .refine((u) => u.startsWith("https://"), "Use an https:// address");
+
+export const createDestinationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("webhook"), url: httpsUrl }),
+  z.object({
+    kind: z.literal("wordpress"),
+    url: httpsUrl,
+    username: z.string().trim().min(1, "Enter the WordPress username").max(120),
+    applicationPassword: z
+      .string()
+      .trim()
+      .min(16, "Paste the application password from WordPress: Users → Profile → Application Passwords")
+      .max(200),
+  }),
+]);
+export type CreateDestinationInput = z.infer<typeof createDestinationSchema>;
+
+export interface DestinationResponse {
+  id: string;
+  kind: "webhook" | "wordpress";
+  url: string;
+  username: string;
+  active: boolean;
+  createdAt: string;
+  lastDelivery: { status: "pending" | "succeeded" | "failed"; at: string } | null;
+}
+
+/** Returned once, when a webhook is created or its secret is rotated. */
+export interface DestinationCreated extends DestinationResponse {
+  signingSecret?: string;
+}
+
+export interface DeliveryResponse {
+  id: string;
+  destinationId: string;
+  eventId: string;
+  eventType: string;
+  postId: string | null;
+  postTitle: string | null;
+  status: "pending" | "succeeded" | "failed";
+  attempts: number;
+  lastStatus: number | null;
+  lastError: string | null;
+  responseMs: number | null;
+  nextAttemptAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const createApiKeySchema = z.object({
+  name: z.string().trim().min(1, "Give the key a name").max(60),
+  scopes: z.array(z.enum(API_SCOPES)).min(1, "Choose at least one scope"),
+});
+
+export interface ApiKeyResponse {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: ApiScope[];
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+export interface ApiKeyCreated extends ApiKeyResponse {
+  /** The full key. Shown once. */
+  key: string;
+}
+
+export interface PublishResult {
+  post: PostResponse;
+  /** One per active destination; empty when the site only uses the Content API. */
+  deliveries: DeliveryResponse[];
+}
+
+export interface IndexNowResponse {
+  key: string;
+  keyFileUrl: string;
+  verifiedAt: string | null;
+}
+export * from "./agent-prompt";

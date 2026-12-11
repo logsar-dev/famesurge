@@ -90,7 +90,8 @@ describe("posts", () => {
     const writer = await t.signIn("writer@x.com");
     await t.request(`/workspaces/${t.ws.id}/members`, { method: "POST", cookie: t.owner.cookie, body: json({ email: "writer@x.com", role: "writer" }) });
     expect((await t.request(`${t.base}/${t.post.id}`, { method: "PATCH", cookie: writer.cookie, body: json({ title: "Mine" }) })).status).toBe(200);
-    expect((await t.request(`${t.base}/${t.post.id}`, { method: "PATCH", cookie: writer.cookie, body: json({ status: "published" }) })).status).toBe(403);
+    expect((await t.request(`${t.base}/${t.post.id}`, { method: "PATCH", cookie: writer.cookie, body: json({ status: "published" }) })).status).toBe(400);
+    expect((await t.request(`${t.base}/${t.post.id}/publish`, { method: "POST", cookie: writer.cookie })).status).toBe(403);
     const viewer = await t.signIn("viewer@x.com");
     await t.request(`/workspaces/${t.ws.id}/members`, { method: "POST", cookie: t.owner.cookie, body: json({ email: "viewer@x.com", role: "viewer" }) });
     expect((await t.request(`${t.base}/${t.post.id}`, { cookie: viewer.cookie })).status).toBe(200);

@@ -17,6 +17,10 @@ export interface Bindings {
   /** Optional: send AI requests through Cloudflare AI Gateway instead of straight to Anthropic. */
   LLM_BASE_URL?: string;
   GSC_QUEUE: Queue<SyncMessage>;
+  /** Webhook and WordPress deliveries. */
+  DELIVERY_QUEUE: Queue<{ deliveryId: string }>;
+  /** Optional Workers rate limiter for the Content API (600 requests a minute per key). */
+  RATE_LIMITER?: RateLimit;
   /** Article images. */
   IMAGES: R2Bucket;
   /** Workers AI, for drawing images. */

@@ -1,0 +1,7 @@
+{
+  // docs.famesurge.com: static files only.
+  "name": "famesurge-docs",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "dist", "not_found_handling": "404-page", "html_handling": "auto-trailing-slash" },
+  "routes": [{ "pattern": "docs.famesurge.com", "custom_domain": true }]
+}

@@ -13,6 +13,7 @@ import { GSC_SCOPES, SIGN_IN_SCOPES, buildAuthUrl, exchangeCode } from "./lib/go
 import { SESSION_COOKIE, SESSION_TTL_MS, createSession, deleteSession, getSessionUser } from "./lib/session";
 import { workspaceRoutes } from "./routes/workspaces";
 import { meRoute } from "./routes/me";
+import { V1Error, v1Routes } from "./routes/v1";
 import { upsertGoogleUser } from "./lib/users";
 
 const OAUTH_COOKIE = "fs_oauth";
@@ -214,6 +215,9 @@ export function createApp(deps: AppDeps = {}) {
     return c.json({ ok: true });
   });
 
+  // --- Content API v1: API keys, not sessions -------------------------
+  app.route("/v1", v1Routes as unknown as Hono<AppEnv>);
+
   // --- Everything below needs a signed-in user -------------------------
   const authed = new Hono<AppEnv>();
   authed.use("*", async (c, next) => {
@@ -229,6 +233,13 @@ export function createApp(deps: AppDeps = {}) {
 
   app.notFound((c) => c.json({ error: { code: "not_found", message: "This endpoint doesn't exist" } }, 404));
   app.onError((err, c) => {
+    // The public Publishing API has its own documented error codes.
+    if (c.req.path.startsWith("/v1/")) {
+      if (err instanceof V1Error) return c.json({ error: { code: err.code, message: err.message } }, err.status);
+      if (err instanceof HTTPException && err.status < 500) return c.json({ error: { code: "invalid_request", message: err.message } }, err.status);
+      console.error(err);
+      return c.json({ error: { code: "server_error", message: "Something went wrong on our side. It's safe to retry." } }, 500);
+    }
     if (err instanceof HTTPException) {
       const codes: Record<number, string> = { 400: "bad_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found", 409: "conflict", 502: "upstream" };
       const code = codes[err.status] ?? "error";

@@ -20,6 +20,7 @@ import { cannibalization, newestDate, pageSeries, pageTotals, queriesForPage, ra
 import { parseDays } from "./performance";
 import { postRoutes } from "./posts";
 import { deleteImageObjects } from "./images";
+import { publishingRoutes } from "./publishing";
 import type { IdeaResponse } from "@famesurge/shared";
 
 /** Mounted at /workspaces/:workspaceId/sites. */
@@ -302,3 +303,4 @@ siteRoutes.get("/:siteId/ideas", async (c) => {
 });
 
 siteRoutes.route("/:siteId/posts", postRoutes);
+siteRoutes.route("/:siteId/publishing", publishingRoutes);

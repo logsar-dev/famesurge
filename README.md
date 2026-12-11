@@ -6,7 +6,8 @@ Run content on every site you own from one dashboard. Operated by logstar.dev.
 | --- | --- | --- |
 | `apps/site` | Marketing site (static, bundled into a Worker) | famesurge.com |
 | `apps/web` | Dashboard (React + Vite, Workers Static Assets) | app.famesurge.com |
-| `apps/api` | API (Hono on Workers, D1) | api.famesurge.com |
+| `apps/api` | API (Hono on Workers, D1) and the public Content API at `/v1` | api.famesurge.com |
+| `apps/docs` | Publishing API docs, `llms-full.txt`, `openapi.json` | docs.famesurge.com |
 | `packages/db` | Drizzle schema; migrations are written to `apps/api/migrations` | |
 | `packages/shared` | Roles, permissions, Zod schemas and API types used by both apps | |
 
@@ -44,7 +45,7 @@ Edit `packages/db/src/schema.ts`, then `pnpm db:generate` and commit the new SQL
    npx wrangler secret put TOKEN_ENCRYPTION_KEY   # openssl rand -base64 32
    npx wrangler secret put SESSION_SECRET         # openssl rand -base64 32
    ```
-4. Create the sync queue and image bucket once: `npx wrangler queues create famesurge-gsc-sync` and `npx wrangler r2 bucket create famesurge-images` (plus the `-staging` versions).
+4. Create the queues and image bucket once: `npx wrangler queues create famesurge-gsc-sync`, `npx wrangler queues create famesurge-deliveries` and `npx wrangler r2 bucket create famesurge-images` (plus the `-staging` versions).
 5. `pnpm --filter @famesurge/api db:migrate:production && pnpm --filter @famesurge/api deploy && pnpm --filter @famesurge/web deploy`
 
 ## Search Console sync
@@ -71,3 +72,13 @@ After that, pushes to `main` deploy through GitHub Actions once `DEPLOY_ENABLED`
 - Uploads are checked by their bytes (JPEG, PNG, WebP, GIF; no SVG) and capped at 8 MB.
 - Each workspace can generate 30 AI images a day, counted separately from text.
 - Workers AI has no local mode, so `pnpm dev` runs the API with `--env local` and `IMAGE_PROVIDER=placeholder` in `.dev.vars` draws a flat image.
+
+## Publishing
+
+- **Publish** freezes a snapshot (`posts.published`); autosaves never reach sites until **Update live article**.
+- Each active destination gets a `deliveries` row and a message on `famesurge-deliveries`. Webhooks are signed `t=<s>,v1=HMAC-SHA256("<t>.<body>")`; redirects aren't followed and only public https hosts are allowed.
+- Failures retry after 1m, 5m, 30m, 2h, 6h, 24h with the same event ID. Waits over the queue's 12-hour delay limit are re-queued for the rest.
+- WordPress uses an application password (encrypted) and the REST API; the WordPress post ID is kept in `posts.external_ids`.
+- Content API keys are stored as SHA-256 hashes; `RATE_LIMITER` allows 600 requests a minute per key.
+- IndexNow pings go out only after the site serves `/<key>.txt` and someone clicks Verify.
+- Docs: `pnpm --filter @famesurge/docs build`. The "Build with AI" prompt lives in `packages/shared/src/agent-prompt.ts` and is used by both the dashboard and the docs.

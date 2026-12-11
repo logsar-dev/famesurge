@@ -21,7 +21,20 @@ export const env: Bindings = {
   COOKIE_SECURE: "false",
   GSC_QUEUE: undefined as unknown as Queue<SyncMessage>,
   IMAGES: undefined as unknown as R2Bucket,
+  DELIVERY_QUEUE: undefined as unknown as Queue<{ deliveryId: string }>,
 };
+
+/** A queue that records messages and their delays. */
+export function recordingQueue<T>() {
+  const sent: Array<{ body: T; delaySeconds?: number }> = [];
+  const queue = {
+    send: async (body: T, opts?: { delaySeconds?: number }) => void sent.push({ body, delaySeconds: opts?.delaySeconds }),
+    sendBatch: async (msgs: Iterable<{ body: T; delaySeconds?: number }>) => {
+      for (const m of msgs) sent.push({ body: m.body, delaySeconds: m.delaySeconds });
+    },
+  } as unknown as Queue<T>;
+  return { queue, sent };
+}
 
 /** An in-memory R2 bucket with the calls the API uses. */
 export function fakeBucket() {
@@ -73,7 +86,8 @@ export function setup(fetcher?: typeof fetch) {
   const app = createApp({ getDb: () => db, fetcher });
   const { queue, sent } = fakeQueue();
   const { bucket, objects } = fakeBucket();
-  const testEnv: Bindings = { ...env, GSC_QUEUE: queue, IMAGES: bucket };
+  const deliveries = recordingQueue<{ deliveryId: string }>();
+  const testEnv: Bindings = { ...env, GSC_QUEUE: queue, IMAGES: bucket, DELIVERY_QUEUE: deliveries.queue };
   const request = (path: string, init: RequestInit & { cookie?: string } = {}) => {
     const headers = new Headers(init.headers);
     if (init.cookie) headers.set("cookie", init.cookie);
@@ -86,5 +100,5 @@ export function setup(fetcher?: typeof fetch) {
     const token = await createSession(db, id, "vitest");
     return { id, cookie: `fs_session=${token}` };
   };
-  return { db, app, request, signIn, sent, env: testEnv, objects };
+  return { db, app, request, signIn, sent, env: testEnv, objects, deliveries: deliveries.sent };
 }

@@ -9,6 +9,7 @@ import { lazy, Suspense } from "react";
 // The editor is large; load it only when someone opens Articles.
 const PostsView = lazy(() => import("./writer").then((m) => ({ default: m.PostsView })));
 const Writer = lazy(() => import("./writer").then((m) => ({ default: m.Writer })));
+const PublishingView = lazy(() => import("./publishing").then((m) => ({ default: m.PublishingView })));
 const Loading = () => <p className="muted">Loading…</p>;
 
 type Workspace = MeResponse["workspaces"][number];
@@ -221,7 +222,7 @@ function SiteForm({
 
 // ------------------------------------------------------------------ site page
 
-export type SiteView = "performance" | "posts" | "settings" | { page: string } | { post: string };
+export type SiteView = "performance" | "posts" | "publishing" | "settings" | { page: string } | { post: string };
 
 export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; view: SiteView }) {
   const [site, setSite] = useState<SiteResponse | null>(null);
@@ -271,11 +272,12 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
       <nav className="tabs" aria-label="Site">
         <a href={`/sites/${site.id}`} aria-current={tab === "performance" ? "page" : undefined} onClick={go(`/sites/${site.id}`)}>Performance</a>
         <a href={`/sites/${site.id}/posts`} aria-current={tab === "posts" ? "page" : undefined} onClick={go(`/sites/${site.id}/posts`)}>Articles</a>
+        <a href={`/sites/${site.id}/publishing`} aria-current={tab === "publishing" ? "page" : undefined} onClick={go(`/sites/${site.id}/publishing`)}>Publishing</a>
         <a href={`/sites/${site.id}/settings`} aria-current={tab === "settings" ? "page" : undefined} onClick={go(`/sites/${site.id}/settings`)}>Settings</a>
       </nav>
       {flag && <p className={flag.ok ? "notice ok" : "notice"} role="status">{flag.text}</p>}
 
-      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : <>
+      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
       <SearchConsoleCard ws={ws} site={site} manage={manage} onChange={setSite} reload={load} />
 
       <SiteForm
