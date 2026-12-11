@@ -18,8 +18,8 @@
     "COOKIE_SECURE": "true",
     // Images come from the Gemini API (Nano Banana) once GEMINI_API_KEY is set; until then, Workers AI.
     "IMAGE_PROVIDER": "gemini",
-    // Sign-in links, invites and alerts. mail.famesurge.com must be onboarded in Cloudflare Email Service.
-    "EMAIL_FROM": "FameSurge <no-reply@mail.famesurge.com>",
+    // Sign-in links, invites and alerts. famesurge.com is onboarded in Cloudflare Email Service (Email Sending).
+    "EMAIL_FROM": "FameSurge <no-reply@famesurge.com>",
     // Article images are served from the R2 bucket's custom domain. Add it first:
     //   npx wrangler r2 bucket domain add famesurge-images --domain cdn.famesurge.com --zone-id <famesurge.com zone id>
     "CDN_URL": "https://cdn.famesurge.com"
@@ -81,7 +81,7 @@
         "GOOGLE_CLIENT_ID": "473775080007-94875gfsda0mlrotc362cfsn27po8ock.apps.googleusercontent.com",
         "COOKIE_SECURE": "true",
         "IMAGE_PROVIDER": "gemini",
-        "EMAIL_FROM": "FameSurge staging <no-reply@mail.famesurge.com>"
+        "EMAIL_FROM": "FameSurge staging <no-reply@famesurge.com>"
       },
       "send_email": [{ "name": "EMAIL" }],
       "d1_databases": [

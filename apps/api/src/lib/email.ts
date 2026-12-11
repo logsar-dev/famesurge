@@ -41,7 +41,7 @@ export async function sendEmail(env: Bindings, e: Email): Promise<void> {
     return;
   }
   try {
-    await env.EMAIL.send({ to: e.to, from: parseFrom(env.EMAIL_FROM || "FameSurge <no-reply@mail.famesurge.com>"), subject: e.subject, text, html, replyTo: "support@famesurge.com" });
+    await env.EMAIL.send({ to: e.to, from: parseFrom(env.EMAIL_FROM || "FameSurge <no-reply@famesurge.com>"), subject: e.subject, text, html, replyTo: "support@famesurge.com" });
   } catch (err) {
     console.error("email send failed", (err as { code?: string }).code, err);
     throw new EmailError("We couldn't send the email. Try again in a moment.");
