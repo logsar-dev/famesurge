@@ -358,3 +358,11 @@ a.nav { display: block; text-decoration: none; }
   .writer-bar { flex-wrap: wrap; }
 }
 textarea.title-input { resize: none; field-sizing: content; min-height: 1.3em; width: 100%; overflow: hidden; }
+
+/* Tables inside articles */
+.prose table { border-collapse: collapse; width: 100%; margin: 0 0 1.2em; font-size: 15px; table-layout: fixed; }
+.prose th, .prose td { border: 1px solid var(--rule); padding: 8px 10px; vertical-align: top; text-align: left; }
+.prose th { background: var(--paper-2); font-weight: 600; }
+.prose td p, .prose th p { margin: 0; }
+.prose .selectedCell { background: #dcebe2; }
+.prose .tableWrapper { overflow-x: auto; }

@@ -53,12 +53,26 @@ Write an outline for this article in Markdown:
 - Under each heading, add one or two "- " bullets saying what that part covers.
 - Cover what someone searching "${brief.keyword}" needs, in the order they need it.
 - Include the target search, or a close variant, in at least one heading.
+- Plan about ${sectionsFor(brief)} "## " sections, so each can be covered properly in about 250 words.
 Reply with the outline only.`,
     maxTokens: 1500,
   };
 }
 
+/** About one "## " section per 250 words, between 3 and 10. */
+export function sectionsFor(brief: Brief): number {
+  return Math.min(10, Math.max(3, Math.round((brief.wordCount ?? 1200) / 250)));
+}
+
+/** Word target, the minimum we ask for, and a per-section budget based on the outline. */
+export function lengthPlan(brief: Brief, outline: string) {
+  const target = brief.wordCount ?? 1200;
+  const sections = Math.max(1, outline.split("\n").filter((l) => /^##\s/.test(l.trim())).length || sectionsFor(brief));
+  return { target, min: Math.round(target * 0.9), max: Math.round(target * 1.2), sections, perSection: Math.round((target * 0.9) / sections) };
+}
+
 export function draftPrompt(site: SiteContext, brief: Brief, outline: string, links: LinkCandidate[], title?: string) {
+  const len = lengthPlan(brief, outline);
   const linkList = links.length
     ? `Pages on this site you may link to (use these exact URLs, only where genuinely relevant, 2 to 5 links in total, as Markdown links with natural anchor text):\n${links.map((l) => `- ${l.url} — about: ${l.topic}`).join("\n")}`
     : "There are no known pages on this site to link to yet, so add no internal links.";
@@ -79,12 +93,17 @@ meta: <a meta description of 120 to 160 characters that includes the target sear
 slug: <a short URL slug in lowercase-with-hyphens>
 ---
 
-Then write the full article in Markdown:
+Then write the full article in Markdown.
+
+Length matters: the article must be between ${len.min} and ${len.max} words (not counting the block above). With ${len.sections} sections, give each one about ${len.perSection} words, plus a short introduction and conclusion. Cover each section in depth with practical detail and examples rather than stopping early; do not pad with repetition.
+
+Format:
 - Do not repeat the title as a heading. Use "## " for sections and "### " for sub-sections, never "# ".
 - Mention the target search naturally in the first 100 words.
-- Use lists and tables where they make things easier to scan.
+- Use lists where they make things easier to scan, and a Markdown table where comparing options side by side helps.
 - End with a short, useful conclusion, not a sales pitch.`,
-    maxTokens: 8000,
+    // About 1.5 tokens per word, plus room for Markdown and the front matter.
+    maxTokens: Math.min(12_000, Math.round(len.max * 1.6) + 800),
   };
 }
 

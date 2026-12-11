@@ -3,6 +3,10 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
+import Table from "@tiptap/extension-table";
+import TableRow from "@tiptap/extension-table-row";
+import TableHeader from "@tiptap/extension-table-header";
+import TableCell from "@tiptap/extension-table-cell";
 
 const safeHref = (href: string) => /^(https?:\/\/|\/(?!\/)|#|mailto:)/i.test(href.trim());
 
@@ -10,6 +14,10 @@ const extensions = (placeholder?: string) => [
   StarterKit.configure({ heading: { levels: [2, 3, 4] }, codeBlock: false }),
   Link.configure({ openOnClick: false, autolink: true, protocols: ["http", "https", "mailto"], validate: safeHref, HTMLAttributes: { rel: null, target: null } }),
   Placeholder.configure({ placeholder: placeholder ?? "Start writing…" }),
+  Table.configure({ resizable: false, HTMLAttributes: { class: "table-content" } }),
+  TableRow,
+  TableHeader,
+  TableCell,
 ];
 
 /**
@@ -74,6 +82,18 @@ function Toolbar({ editor }: { editor: Editor }) {
       {btn("• List", editor.isActive("bulletList"), () => c().toggleBulletList().run(), "Bulleted list")}
       {btn("1. List", editor.isActive("orderedList"), () => c().toggleOrderedList().run(), "Numbered list")}
       {btn("Quote", editor.isActive("blockquote"), () => c().toggleBlockquote().run())}
+      {editor.isActive("table") ? (
+        <>
+          <span className="sep" />
+          {btn("+ Row", false, () => c().addRowAfter().run(), "Add a row below")}
+          {btn("+ Column", false, () => c().addColumnAfter().run(), "Add a column to the right")}
+          {btn("− Row", false, () => c().deleteRow().run(), "Delete this row")}
+          {btn("− Column", false, () => c().deleteColumn().run(), "Delete this column")}
+          {btn("Delete table", false, () => c().deleteTable().run())}
+        </>
+      ) : (
+        btn("Table", false, () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), "Insert a table")
+      )}
       <span className="sep" />
       {btn("Undo", false, () => c().undo().run())}
       {btn("Redo", false, () => c().redo().run())}

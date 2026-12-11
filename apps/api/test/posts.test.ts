@@ -248,3 +248,31 @@ describe("ideas and parsing", () => {
     expect(parseDraft("## Just body")).toEqual({ title: "", meta: "", slug: "", body: "## Just body" });
   });
 });
+
+import { draftPrompt, lengthPlan, outlinePrompt } from "../src/lib/prompts";
+import { markdownToHtml } from "../src/lib/markdown";
+
+describe("length and tables", () => {
+  const site = { name: "Green Thumb", url: "https://greenthumb.ng", niche: null, voice: null };
+  const outline = "## One\n- a\n## Two\n- b\n### Sub\n## Three\n## Four";
+
+  it("budgets words per section from the outline", () => {
+    expect(lengthPlan({ keyword: "x", wordCount: 1200 }, outline)).toEqual({ target: 1200, min: 1080, max: 1440, sections: 4, perSection: 270 });
+    const p = draftPrompt(site, { keyword: "x", wordCount: 1200 }, outline, []);
+    expect(p.prompt).toContain("between 1080 and 1440 words");
+    expect(p.prompt).toContain("give each one about 270 words");
+    expect(p.maxTokens).toBe(Math.round(1440 * 1.6) + 800);
+  });
+
+  it("plans more sections for longer articles", () => {
+    expect(outlinePrompt(site, { keyword: "x", wordCount: 2500 }).prompt).toContain('about 10 "## " sections');
+    expect(outlinePrompt(site, { keyword: "x", wordCount: 600 }).prompt).toContain('about 3 "## " sections');
+  });
+
+  it("keeps Markdown tables as HTML tables", () => {
+    const html = markdownToHtml("| Pot | Best for |\n|---|---|\n| Terracotta | Drying out fast |");
+    expect(html).toContain("<table>");
+    expect(html).toContain("<th>Pot</th>");
+    expect(html).toContain("<td>Terracotta</td>");
+  });
+});
