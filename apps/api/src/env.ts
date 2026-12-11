@@ -25,10 +25,16 @@ export interface Bindings {
   IMAGES: R2Bucket;
   /** Workers AI, for drawing images. */
   AI?: Ai;
-  /** Workers AI model id for images; defaults to FLUX.1 [schnell]. */
+  /** Workers AI model id for images; defaults to FLUX.2 [klein] 9B. */
   IMAGE_MODEL?: string;
-  /** "placeholder" draws a flat image without Workers AI (local development). */
+  /** Who draws images: unset = Workers AI, "gemini" = Gemini API, "placeholder" = a flat image (local development). */
   IMAGE_PROVIDER?: string;
+  /** Gemini API key (secret), needed when IMAGE_PROVIDER is "gemini". */
+  GEMINI_API_KEY?: string;
+  /** Gemini image model; defaults to Nano Banana. */
+  GEMINI_IMAGE_MODEL?: string;
+  /** Override for the Gemini API base URL (tests). */
+  GEMINI_BASE_URL?: string;
   /** Public base URL for images; defaults to API_URL + "/media". */
   CDN_URL?: string;
 }

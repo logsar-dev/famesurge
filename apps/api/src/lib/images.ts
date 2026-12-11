@@ -145,8 +145,68 @@ const PLACEHOLDER_PNG =
 export class ImageGenError extends Error {}
 
 /** Draws the image with Workers AI. Returns JPEG or PNG bytes. */
-export async function drawImage(env: Bindings, prompt: string, purpose: keyof typeof IMAGE_SIZES = "featured"): Promise<Uint8Array> {
-  if (env.IMAGE_PROVIDER === "placeholder") return Uint8Array.from(atob(PLACEHOLDER_PNG), (c) => c.charCodeAt(0));
+/** Google's Nano Banana line through the Gemini API. About 4 cents an image; better at lettering inside images. */
+export const DEFAULT_GEMINI_IMAGE_MODEL = "gemini-nano-banana-2.1";
+const GEMINI_ASPECT = { featured: "16:9", inline: "3:2" } as const;
+
+const fromBase64 = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+/** Finds the first base64 image in a Gemini response: Interactions API (output_image or steps) or generateContent (inlineData). */
+export function geminiImageData(body: unknown): string | null {
+  const b = body as Record<string, any> | null;
+  if (!b || typeof b !== "object") return null;
+  if (typeof b.output_image?.data === "string") return b.output_image.data;
+  for (const step of Array.isArray(b.steps) ? b.steps : []) {
+    for (const block of Array.isArray(step?.content) ? step.content : []) {
+      if (block?.type === "image" && typeof block.data === "string") return block.data;
+    }
+  }
+  for (const cand of Array.isArray(b.candidates) ? b.candidates : []) {
+    for (const part of cand?.content?.parts ?? []) {
+      const d = part?.inlineData?.data ?? part?.inline_data?.data;
+      if (typeof d === "string") return d;
+    }
+  }
+  return null;
+}
+
+async function drawWithGemini(env: Bindings, prompt: string, purpose: keyof typeof IMAGE_SIZES, fetcher: typeof fetch): Promise<Uint8Array> {
+  let res: Response;
+  try {
+    res = await fetcher(`${env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta"}/interactions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY ?? "" },
+      body: JSON.stringify({
+        model: env.GEMINI_IMAGE_MODEL || DEFAULT_GEMINI_IMAGE_MODEL,
+        input: prompt.slice(0, 4000),
+        response_format: { type: "image", mime_type: "image/jpeg", aspect_ratio: GEMINI_ASPECT[purpose], image_size: "1K" },
+      }),
+      signal: AbortSignal.timeout(90_000),
+    });
+  } catch (err) {
+    console.error("gemini image request failed", err);
+    throw new ImageGenError("The image service didn't respond. Try again in a moment.");
+  }
+  if (!res.ok) {
+    console.error("gemini image error", res.status, (await res.text()).slice(0, 500));
+    if (res.status === 429) throw new ImageGenError("The image service is busy. Try again in a minute.");
+    if (res.status === 400) throw new ImageGenError("The image service turned down this description. Try a different one.");
+    throw new ImageGenError("The image service didn't respond. Try again in a moment.");
+  }
+  const data = geminiImageData(await res.json().catch(() => null));
+  if (!data) throw new ImageGenError("The image service returned no image. Try a different description.");
+  return fromBase64(data);
+}
+
+export async function drawImage(
+  env: Bindings,
+  prompt: string,
+  purpose: keyof typeof IMAGE_SIZES = "featured",
+  fetcher: typeof fetch = (...a) => fetch(...a),
+): Promise<Uint8Array> {
+  if (env.IMAGE_PROVIDER === "placeholder") return fromBase64(PLACEHOLDER_PNG);
+  // Gemini when chosen and its key is set; otherwise Workers AI, so a missing key never stops images.
+  if (env.IMAGE_PROVIDER === "gemini" && env.GEMINI_API_KEY) return drawWithGemini(env, prompt, purpose, fetcher);
   if (!env.AI) throw new ImageGenError("Image generation isn't set up: the Workers AI binding is missing.");
   const model = env.IMAGE_MODEL || DEFAULT_IMAGE_MODEL;
   const size = IMAGE_SIZES[purpose];
@@ -171,5 +231,5 @@ export async function drawImage(env: Bindings, prompt: string, purpose: keyof ty
     throw new ImageGenError("The image service didn't respond. Try again in a moment.");
   }
   if (!out?.image) throw new ImageGenError("The image service returned nothing. Try a different description.");
-  return Uint8Array.from(atob(out.image), (c) => c.charCodeAt(0));
+  return fromBase64(out.image);
 }

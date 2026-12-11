@@ -119,7 +119,7 @@ imageRoutes.post("/generate", async (c) => {
       brief = r.brief;
       await recordUsage(db, c.get("workspaceId"), r.usage);
     }
-    const bytes = await drawImage(c.env, brief.prompt, input.purpose);
+    const bytes = await drawImage(c.env, brief.prompt, input.purpose, c.get("fetcher"));
     const row = await store(c, { siteId: site.id, postId: post.id, bytes, filename: brief.filename, alt: brief.alt, prompt: brief.prompt, source: "ai" });
     if (input.purpose === "featured") {
       await db.update(schema.posts).set({ featuredImageId: row.id, updatedAt: Date.now() }).where(eq(schema.posts.id, post.id));

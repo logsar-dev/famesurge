@@ -3,7 +3,7 @@ import { schema } from "@famesurge/db";
 import type { ImageResponse, PostResponse } from "@famesurge/shared";
 import { setup } from "./helpers";
 import { DAILY_IMAGE_LIMIT, today } from "../src/lib/usage";
-import { imageSize, sniffType } from "../src/lib/images";
+import { geminiImageData, imageSize, sniffType } from "../src/lib/images";
 
 const json = (d: unknown) => JSON.stringify(d);
 
@@ -18,11 +18,17 @@ const PNG_16x9 = Uint8Array.from(
   (c) => c.charCodeAt(0),
 );
 
-function fakeServices(opts: { aiFails?: boolean } = {}) {
+function fakeServices(opts: { aiFails?: boolean; geminiStatus?: number } = {}) {
   const claude: Array<{ system: string; prompt: string }> = [];
+  const gemini: Array<{ key: string | null; body: Record<string, any> }> = [];
   const drawn: string[] = [];
   const sizes: Array<{ model: string; width: string | null; height: string | null }> = [];
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("generativelanguage")) {
+      gemini.push({ key: new Headers(init?.headers).get("x-goog-api-key"), body: JSON.parse(String(init?.body)) });
+      if (opts.geminiStatus) return new Response("{}", { status: opts.geminiStatus });
+      return Response.json({ id: "int_1", status: "completed", steps: [{ type: "model_output", content: [{ type: "image", mime_type: "image/jpeg", data: b64(JPEG) }] }] });
+    }
     if (!String(input).includes("anthropic")) return new Response("no", { status: 500 });
     const body = JSON.parse(String(init?.body)) as { system: string; messages: Array<{ content: string }> };
     claude.push({ system: body.system, prompt: body.messages[0]!.content });
@@ -45,7 +51,7 @@ function fakeServices(opts: { aiFails?: boolean } = {}) {
       return { image: b64(JPEG) };
     },
   } as unknown as Ai;
-  return { fetcher, ai, claude, drawn, sizes };
+  return { fetcher, ai, claude, drawn, sizes, gemini };
 }
 
 async function withPost(services = fakeServices()) {
@@ -126,6 +132,47 @@ describe("generating images", () => {
     expect((await t.request(`${t.base}/images/generate`, { method: "POST", cookie: t.owner.cookie, body: json({ purpose: "featured" }) })).status).toBe(201);
     expect(t.services.sizes).toHaveLength(0);
     expect(t.services.drawn).toHaveLength(1);
+  });
+
+  it("draws with the Gemini API when chosen and keyed", async () => {
+    const t = await withPost();
+    t.env.IMAGE_PROVIDER = "gemini";
+    t.env.GEMINI_API_KEY = "gm-test";
+    const res = await t.request(`${t.base}/images/generate`, { method: "POST", cookie: t.owner.cookie, body: json({ purpose: "featured" }) });
+    expect(res.status).toBe(201);
+    expect(t.services.drawn).toHaveLength(0);
+    expect(t.services.gemini).toHaveLength(1);
+    expect(t.services.gemini[0]!.key).toBe("gm-test");
+    expect(t.services.gemini[0]!.body).toMatchObject({ model: "gemini-nano-banana-2.1", response_format: { type: "image", aspect_ratio: "16:9" } });
+    expect(t.services.gemini[0]!.body.input).toContain("snake plant");
+    const img = (await res.json()) as ImageResponse;
+    expect(img).toMatchObject({ width: 768, height: 512 });
+  });
+
+  it("falls back to Workers AI while no Gemini key is set", async () => {
+    const t = await withPost();
+    t.env.IMAGE_PROVIDER = "gemini";
+    expect((await t.request(`${t.base}/images/generate`, { method: "POST", cookie: t.owner.cookie, body: json({ purpose: "inline", prompt: "Close-up of gritty cactus soil" }) })).status).toBe(201);
+    expect(t.services.gemini).toHaveLength(0);
+    expect(t.services.drawn).toEqual(["Close-up of gritty cactus soil"]);
+  });
+
+  it("reports Gemini errors plainly and refunds the allowance", async () => {
+    const t = await withPost(fakeServices({ geminiStatus: 429 }));
+    t.env.IMAGE_PROVIDER = "gemini";
+    t.env.GEMINI_API_KEY = "gm-test";
+    const res = await t.request(`${t.base}/images/generate`, { method: "POST", cookie: t.owner.cookie, body: json({ purpose: "featured" }) });
+    expect(res.status).toBe(502);
+    expect(JSON.stringify(await res.json())).toContain("busy");
+    const [u] = await t.db.select().from(schema.aiUsage);
+    expect(u!.images).toBe(0);
+  });
+
+  it("reads images from every Gemini response shape", () => {
+    expect(geminiImageData({ output_image: { data: "AAA" } })).toBe("AAA");
+    expect(geminiImageData({ candidates: [{ content: { parts: [{ text: "hi" }, { inlineData: { data: "BBB" } }] } }] })).toBe("BBB");
+    expect(geminiImageData({ steps: [{ type: "thought" }] })).toBeNull();
+    expect(geminiImageData(null)).toBeNull();
   });
 
   it("gives the image back to the daily allowance when drawing fails", async () => {

@@ -67,7 +67,7 @@ After that, pushes to `main` deploy through GitHub Actions once `DEPLOY_ENABLED`
 
 ## Images
 
-- Claude writes the image description, alt text and file name; Workers AI draws it (`IMAGE_MODEL`, default FLUX.1 [schnell]).
+- Claude writes the image description, alt text and file name. The Gemini API draws it (`IMAGE_PROVIDER=gemini`, `GEMINI_API_KEY` secret, `GEMINI_IMAGE_MODEL`, default Nano Banana); without the key, Workers AI draws it (`IMAGE_MODEL`, default FLUX.2 [klein]).
 - Files live in the `famesurge-images` R2 bucket and are served at `API_URL/media/...` (set `CDN_URL` to serve them from `cdn.famesurge.com` instead).
 - Uploads are checked by their bytes (JPEG, PNG, WebP, GIF; no SVG) and capped at 8 MB.
 - Each workspace can generate 30 AI images a day, counted separately from text.
