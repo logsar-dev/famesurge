@@ -13,6 +13,8 @@ export const users = sqliteTable(
     name: text("name"),
     avatarUrl: text("avatar_url"),
     googleSub: text("google_sub"),
+    /** Email alerts for failed publishes, syncs and health checks. */
+    emailAlerts: integer("email_alerts", { mode: "boolean" }).notNull().default(true),
     createdAt: createdAt(),
     lastLoginAt: integer("last_login_at"),
   },
@@ -74,10 +76,28 @@ export const sites = sqliteTable(
     syncStatus: text("sync_status", { enum: ["idle", "backfilling", "ok", "error"] }).notNull().default("idle"),
     syncError: text("sync_error"),
     lastSyncedAt: integer("last_synced_at"),
+    /** Latest nightly health check: sitemap, robots.txt, AI crawler access. */
+    health: text("health", { mode: "json" }).$type<HealthReport>(),
+    healthCheckedAt: integer("health_checked_at"),
     createdAt: createdAt(),
   },
   (t) => ({ workspaceIdx: index("sites_workspace_idx").on(t.workspaceId) }),
 );
+
+export interface HealthCheckResult {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+}
+export interface HealthReport {
+  status: "pass" | "warn" | "fail";
+  checks: HealthCheckResult[];
+  /** AI crawlers and whether robots.txt lets them read the home page. */
+  crawlers: Array<{ name: string; owner: string; allowed: boolean }>;
+  sitemapUrl: string | null;
+  sitemapUrls: number | null;
+}
 
 export interface VoiceProfile {
   tone?: string;
@@ -203,11 +223,20 @@ export const posts = sqliteTable(
     liveUrl: text("live_url"),
     /** The post's ID in an outside CMS such as WordPress. */
     externalIds: text("external_ids", { mode: "json" }).$type<Record<string, string>>().notNull().default(sql`'{}'`),
+    /** When a scheduled post goes live; set while status is "scheduled". */
+    scheduledAt: integer("scheduled_at"),
+    scheduledBy: text("scheduled_by"),
+    /** Why the last scheduled publish didn't happen, if it didn't. */
+    scheduleError: text("schedule_error"),
     createdBy: text("created_by").notNull().references(() => users.id),
     createdAt: createdAt(),
     updatedAt: integer("updated_at").notNull(),
   },
-  (t) => ({ siteIdx: index("posts_site_idx").on(t.siteId, t.updatedAt), workspaceIdx: index("posts_workspace_idx").on(t.workspaceId) }),
+  (t) => ({
+    siteIdx: index("posts_site_idx").on(t.siteId, t.updatedAt),
+    workspaceIdx: index("posts_workspace_idx").on(t.workspaceId),
+    scheduledIdx: index("posts_scheduled_idx").on(t.status, t.scheduledAt),
+  }),
 );
 
 /** Saved snapshots of a post. */
@@ -326,4 +355,50 @@ export const apiKeys = sqliteTable(
     createdAt: createdAt(),
   },
   (t) => ({ hashIdx: uniqueIndex("api_keys_hash_idx").on(t.hash), siteIdx: index("api_keys_site_idx").on(t.siteId) }),
+);
+
+/** One-time sign-in links sent by email. Only a hash of the token is stored. */
+export const emailTokens = sqliteTable(
+  "email_tokens",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    email: text("email").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    usedAt: integer("used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => ({ emailIdx: index("email_tokens_email_idx").on(t.email, t.createdAt) }),
+);
+
+/** Invitations to join a workspace, accepted through a link in an email. */
+export const invites = sqliteTable(
+  "invites",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    role: text("role", { enum: ["editor", "writer", "viewer"] }).notNull(),
+    tokenHash: text("token_hash").notNull(),
+    invitedBy: text("invited_by").references(() => users.id, { onDelete: "set null" }),
+    expiresAt: integer("expires_at").notNull(),
+    acceptedAt: integer("accepted_at"),
+    createdAt: createdAt(),
+  },
+  (t) => ({ tokenIdx: uniqueIndex("invites_token_idx").on(t.tokenHash), workspaceIdx: index("invites_workspace_idx").on(t.workspaceId) }),
+);
+
+/** Who did what in a workspace: team changes, publishing, keys and destinations. */
+export const auditLog = sqliteTable(
+  "audit_log",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    /** e.g. "member.invited", "post.published", "api_key.created". */
+    action: text("action").notNull(),
+    /** A short, human-readable description, e.g. the article title or the email invited. */
+    summary: text("summary").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => ({ workspaceIdx: index("audit_log_workspace_idx").on(t.workspaceId, t.createdAt) }),
 );

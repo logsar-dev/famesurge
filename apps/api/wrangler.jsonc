@@ -1,5 +1,6 @@
 {
   // FameSurge API Worker. Secrets (never in this file):
+  //   wrangler secret put GEMINI_API_KEY
   //   wrangler secret put GOOGLE_CLIENT_SECRET
   //   wrangler secret put TOKEN_ENCRYPTION_KEY   (32 random bytes, base64)
   //   wrangler secret put SESSION_SECRET         (32 random bytes, base64)
@@ -16,8 +17,14 @@
     "GOOGLE_CLIENT_ID": "473775080007-94875gfsda0mlrotc362cfsn27po8ock.apps.googleusercontent.com",
     "COOKIE_SECURE": "true",
     // Images come from the Gemini API (Nano Banana) once GEMINI_API_KEY is set; until then, Workers AI.
-    "IMAGE_PROVIDER": "gemini"
+    "IMAGE_PROVIDER": "gemini",
+    // Sign-in links, invites and alerts. mail.famesurge.com must be onboarded in Cloudflare Email Service.
+    "EMAIL_FROM": "FameSurge <no-reply@mail.famesurge.com>",
+    // Article images are served from the R2 bucket's custom domain. Add it first:
+    //   npx wrangler r2 bucket domain add famesurge-images --domain cdn.famesurge.com --zone-id <famesurge.com zone id>
+    "CDN_URL": "https://cdn.famesurge.com"
   },
+  "send_email": [{ "name": "EMAIL" }],
   "d1_databases": [
     // Create with: wrangler d1 create famesurge-prod   then paste the id here.
     { "binding": "DB", "database_name": "famesurge-prod", "database_id": "0940bf77-937c-47ed-9500-7e382eea1063", "migrations_dir": "migrations" }
@@ -36,13 +43,17 @@
     ]
   },
   // Content API: 600 requests a minute per key.
-  "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }],
+  // Sign-in and invite emails: 10 a minute per IP address.
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } },
+    { "name": "AUTH_LIMITER", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
+  ],
   // Article images. Create once with: npx wrangler r2 bucket create famesurge-images
   "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "famesurge-images" }],
   // Workers AI draws article images when Gemini isn't set up (FLUX.2 [klein] by default; override with IMAGE_MODEL).
   "ai": { "binding": "AI" },
-  // Daily Search Console sync, 04:17 UTC.
-  "triggers": { "crons": ["17 4 * * *"] },
+  // Daily Search Console sync and health checks at 04:17 UTC; scheduled articles every 5 minutes.
+  "triggers": { "crons": ["17 4 * * *", "*/5 * * * *"] },
   "env": {
     // Local development: everything except Workers AI, which only runs on Cloudflare.
     // Set IMAGE_PROVIDER=placeholder in .dev.vars to draw a flat image instead.
@@ -69,8 +80,10 @@
         "API_URL": "https://staging-api.famesurge.com",
         "GOOGLE_CLIENT_ID": "473775080007-94875gfsda0mlrotc362cfsn27po8ock.apps.googleusercontent.com",
         "COOKIE_SECURE": "true",
-        "IMAGE_PROVIDER": "gemini"
+        "IMAGE_PROVIDER": "gemini",
+        "EMAIL_FROM": "FameSurge staging <no-reply@mail.famesurge.com>"
       },
+      "send_email": [{ "name": "EMAIL" }],
       "d1_databases": [
         { "binding": "DB", "database_name": "famesurge-staging", "database_id": "8216c559-3ac7-4dbd-be19-a22f7b4cb5c1", "migrations_dir": "migrations" }
       ],
@@ -85,8 +98,11 @@
           { "queue": "famesurge-deliveries-staging", "max_batch_size": 5, "max_batch_timeout": 2, "max_retries": 2, "max_concurrency": 5 }
         ]
       },
-      "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } }],
-      "triggers": { "crons": ["17 4 * * *"] },
+      "ratelimits": [
+        { "name": "RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } },
+        { "name": "AUTH_LIMITER", "namespace_id": "1004", "simple": { "limit": 10, "period": 60 } }
+      ],
+      "triggers": { "crons": ["17 4 * * *", "*/5 * * * *"] },
       "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "famesurge-images-staging" }],
       "ai": { "binding": "AI" }
     }

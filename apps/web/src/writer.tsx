@@ -37,6 +37,35 @@ function UsageNote({ usage }: { usage: AiUsageResponse | null }) {
   return <span className={left === 0 ? "usage out" : "usage"}>{left} of {usage.limit} AI generations left today</span>;
 }
 
+const whenLong = new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** Tomorrow at 9:00 local time, as a datetime-local value. */
+function defaultSlot(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function ScheduleForm({ busy, onCancel, onSchedule }: { busy: boolean; onCancel: () => void; onSchedule: (local: string) => void }) {
+  const [value, setValue] = useState(defaultSlot);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return (
+    <form className="schedule-form card" onSubmit={(e) => { e.preventDefault(); onSchedule(value); }}>
+      <label className="field">
+        <span>Publish on</span>
+        <input type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} required />
+      </label>
+      <p className="fine">Your time zone ({tz}). FameSurge publishes within 5 minutes of this time and sends it to every destination.</p>
+      <div className="actions">
+        <button className="btn small" disabled={busy}>{busy ? "Scheduling…" : "Schedule"}</button>
+        <button type="button" className="link small" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 // ---------------------------------------------------------------- posts list
 
 export function PostsView({ ws, site }: { ws: Workspace; site: SiteResponse }) {
@@ -98,7 +127,10 @@ export function PostsView({ ws, site }: { ws: Workspace; site: SiteResponse }) {
                         </a>
                         <small>{p.keyword}</small>
                       </td>
-                      <td><span className={`chip ${p.status === "ready" ? "good" : ""}`}>{STATUS_LABEL[p.status]}</span></td>
+                      <td>
+                        <span className={`chip ${p.status === "ready" ? "good" : p.status === "scheduled" ? "sched" : ""}`}>{STATUS_LABEL[p.status]}</span>
+                        {p.scheduledAt && <small>{whenLong.format(new Date(p.scheduledAt))}</small>}
+                      </td>
                       <td className="num">{p.words.toLocaleString("en")}</td>
                       <td>{when.format(new Date(p.updatedAt))}</td>
                     </tr>
@@ -235,6 +267,7 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
   const publisher = can(ws.role, "posts.publish");
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState<string | null>(null);
+  const [scheduling, setScheduling] = useState(false);
   const base = `/workspaces/${ws.id}/sites/${site.id}/posts/${postId}`;
 
   const refreshSide = useCallback(() => {
@@ -339,6 +372,39 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
     }
   };
 
+  const schedule = async (local: string) => {
+    if (!post) return;
+    const at = new Date(local);
+    if (Number.isNaN(at.getTime())) return setError("Pick a date and time.");
+    const failing = seoChecks(post, site.url).filter((c) => c.status === "fail");
+    if (failing.length && !confirm(`${failing.length} SEO check${failing.length > 1 ? "s" : ""} failed (${failing.map((f) => f.label).join(", ")}). Schedule anyway?`)) return;
+    await flush();
+    setPublishing(true);
+    setError(null);
+    try {
+      const p = await api.schedule(ws.id, site.id, postId, at.toISOString());
+      setPost(p);
+      setScheduling(false);
+      setPublished(`Scheduled for ${whenLong.format(at)}. Edits until then go out with it.`);
+    } catch (e) {
+      setError(errText(e, "Couldn't schedule."));
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const unschedule = async () => {
+    setPublishing(true);
+    try {
+      setPost(await api.unschedule(ws.id, site.id, postId));
+      setPublished("Schedule cancelled. The article is back in Ready to publish.");
+    } catch (e) {
+      setError(errText(e, "Couldn't cancel the schedule."));
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const unpublish = async () => {
     if (!confirm("Take this article off the site? It stays here as a draft.")) return;
     setPublishing(true);
@@ -369,11 +435,20 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
           <span className={`save-state ${save}`} role="status">
             {save === "saved" ? "Saved" : save === "saving" ? "Saving…" : save === "unsaved" ? "Unsaved changes" : "Not saved"}
           </span>
-          {post.status !== "published" && (
+          {post.status !== "published" && post.status !== "scheduled" && (
             <select aria-label="Status" value={post.status} disabled={!write} onChange={(e) => edit({ status: e.target.value as "draft" | "ready" })}>
               <option value="draft">Draft</option>
               <option value="ready">Ready to publish</option>
             </select>
+          )}
+          {post.status === "scheduled" && post.scheduledAt && (
+            <span className="chip sched">◷ {whenLong.format(new Date(post.scheduledAt))}</span>
+          )}
+          {publisher && post.status === "scheduled" && (
+            <button className="link small" disabled={publishing} onClick={unschedule}>Cancel schedule</button>
+          )}
+          {publisher && post.status !== "published" && post.status !== "scheduled" && (
+            <button className="btn quiet small" disabled={publishing || !!streaming} onClick={() => setScheduling((v) => !v)} aria-expanded={scheduling}>Schedule</button>
           )}
           {post.status === "published" && (
             <span className="chip good">
@@ -385,13 +460,17 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
           )}
           {publisher && (post.status !== "published" || post.hasUnpublishedChanges) && (
             <button className="btn small" disabled={publishing || !!streaming} onClick={publish}>
-              {publishing ? "Sending…" : post.status === "published" ? "Update live article" : "Publish"}
+              {publishing ? "Sending…" : post.status === "published" ? "Update live article" : post.status === "scheduled" ? "Publish now" : "Publish"}
             </button>
           )}
         </div>
       </div>
+      {scheduling && post.status !== "published" && post.status !== "scheduled" && <ScheduleForm busy={publishing} onCancel={() => setScheduling(false)} onSchedule={schedule} />}
       {error && <p className="notice" role="alert">{error}</p>}
       {published && <p className="notice ok" role="status">{published}</p>}
+      {post.scheduleError && post.status !== "scheduled" && post.status !== "published" && (
+        <p className="notice warn" role="status">The scheduled publish didn't happen: {post.scheduleError} Fix it, then publish or schedule again.</p>
+      )}
       {post.status === "published" && post.hasUnpublishedChanges && (
         <p className="notice warn" role="status">You have changes that aren't on the site yet. Click “Update live article” to send them.</p>
       )}

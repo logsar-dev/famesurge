@@ -4,6 +4,7 @@ import { and, between, desc, eq, inArray, sql } from "drizzle-orm";
 import { schema } from "@famesurge/db";
 import {
   createPostSchema,
+  scheduleSchema,
   slugify,
   updatePostSchema,
   wordCount,
@@ -23,6 +24,8 @@ import { newestDate, rangeEnding } from "../lib/performance";
 import { recordUsage, releaseGeneration, reserveGeneration } from "../lib/usage";
 import { deleteImageObjects, imageRoutes, loadImage, presentImage } from "./images";
 import { emitEvent, pingIndexNow } from "../lib/publish";
+import { notReadyReason, publishPost } from "../lib/golive";
+import { audit } from "../lib/audit";
 import { presentDelivery } from "./publishing";
 import type { PublishResult } from "@famesurge/shared";
 
@@ -78,6 +81,8 @@ const base = (p: PostRow): Omit<PostResponse, "featuredImage"> => ({
   categories: p.categories,
   tags: p.tags,
   publishedAt: p.status === "published" && p.publishedAt ? iso(p.publishedAt) : null,
+  scheduledAt: p.status === "scheduled" && p.scheduledAt ? iso(p.scheduledAt) : null,
+  scheduleError: p.scheduleError,
   liveUrl: p.status === "published" ? p.liveUrl : null,
   hasUnpublishedChanges: unpublishedChanges(p),
   siteId: p.siteId,
@@ -109,6 +114,7 @@ postRoutes.get("/", async (c) => {
     status: p.status,
     words: wordCount(p.content),
     updatedAt: iso(p.updatedAt),
+    scheduledAt: p.status === "scheduled" && p.scheduledAt ? iso(p.scheduledAt) : null,
   }));
   return c.json(res);
 });
@@ -150,6 +156,9 @@ postRoutes.patch("/:postId", async (c) => {
   if (post.status === "published" && input.status) {
     throw new HTTPException(409, { message: "This article is live. Unpublish it first to move it back to draft." });
   }
+  if (post.status === "scheduled" && input.status) {
+    throw new HTTPException(409, { message: "This article is scheduled. Cancel the schedule first." });
+  }
   if (input.featuredImageId && !(await loadImage(c.get("db"), c.get("workspaceId"), site.id, input.featuredImageId))) {
     throw new HTTPException(400, { message: "That image doesn't belong to this site" });
   }
@@ -171,6 +180,7 @@ postRoutes.delete("/:postId", async (c) => {
     await emitEvent(c.env, c.get("db"), site, post, "post.deleted");
     if (post.liveUrl) await pingIndexNow(site, [post.liveUrl], c.get("fetcher"));
   }
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "post.deleted", `Deleted “${post.title || "Untitled"}”${post.status === "published" ? " (it was live)" : ""}`);
   // The article's images go with it.
   const imgs = await c.get("db").select({ key: schema.images.key }).from(schema.images).where(eq(schema.images.postId, post.id));
   await c.get("db").delete(schema.images).where(eq(schema.images.postId, post.id));
@@ -405,30 +415,44 @@ postRoutes.post("/:postId/publish", async (c) => {
   const db = c.get("db");
   const site = await loadSite(c);
   const post = await loadPost(c, site.id);
-  if (!post.title.trim()) throw new HTTPException(400, { message: "Add a title before publishing." });
-  if (!post.slug.trim()) throw new HTTPException(400, { message: "Add a URL slug before publishing." });
-  if (!post.content.trim()) throw new HTTPException(400, { message: "The article is empty." });
-  const wasLive = post.status === "published" && !!post.published;
-  const now = Date.now();
-  const snapshot = {
-    title: post.title.trim(),
-    slug: post.slug,
-    metaDescription: post.metaDescription.trim(),
-    content: post.content,
-    featuredImageId: post.featuredImageId,
-    categories: post.categories,
-    tags: post.tags,
-    updatedAt: now,
-  };
-  await db
-    .update(schema.posts)
-    .set({ status: "published", published: snapshot, publishedAt: wasLive ? post.publishedAt : now, updatedAt: now })
-    .where(eq(schema.posts.id, post.id));
-  const fresh = await loadPost(c, site.id);
-  const rows = await emitEvent(c.env, db, site, fresh, wasLive ? "post.updated" : "post.published");
-  if (wasLive && fresh.liveUrl) await pingIndexNow(site, [fresh.liveUrl], c.get("fetcher"));
+  const reason = notReadyReason(post);
+  if (reason) throw new HTTPException(400, { message: reason });
+  const { post: fresh, rows, wasLive } = await publishPost(c.env, db, site, post, c.get("fetcher"));
+  await audit(db, c.get("workspaceId"), c.get("user").id, wasLive ? "post.updated" : "post.published", `${wasLive ? "Updated" : "Published"} “${fresh.title}” on ${site.name}`);
   const res: PublishResult = { post: await present(c, fresh), deliveries: rows.map((r) => presentDelivery(r, fresh.title)) };
   return c.json(res);
+});
+
+/** Publishes later. The article's text at that moment is what goes live. */
+postRoutes.post("/:postId/schedule", async (c) => {
+  requirePermission(c, "posts.publish");
+  const { at } = await body(c, scheduleSchema);
+  const db = c.get("db");
+  const site = await loadSite(c);
+  const post = await loadPost(c, site.id);
+  if (post.status === "published") throw new HTTPException(409, { message: "This article is already live. Use “Update live article” to change it." });
+  const reason = notReadyReason(post);
+  if (reason) throw new HTTPException(400, { message: reason });
+  const when = Date.parse(at);
+  if (when < Date.now() + 60_000) throw new HTTPException(400, { message: "Pick a time at least a minute from now." });
+  if (when > Date.now() + 366 * 24 * 60 * 60 * 1000) throw new HTTPException(400, { message: "Pick a time within the next year." });
+  await db
+    .update(schema.posts)
+    .set({ status: "scheduled", scheduledAt: when, scheduledBy: c.get("user").id, scheduleError: null, updatedAt: Date.now() })
+    .where(eq(schema.posts.id, post.id));
+  await audit(db, c.get("workspaceId"), c.get("user").id, "post.scheduled", `Scheduled “${post.title}” on ${site.name} for ${new Date(when).toISOString().slice(0, 16).replace("T", " ")} UTC`);
+  return c.json(await present(c, await loadPost(c, site.id)));
+});
+
+postRoutes.delete("/:postId/schedule", async (c) => {
+  requirePermission(c, "posts.publish");
+  const db = c.get("db");
+  const site = await loadSite(c);
+  const post = await loadPost(c, site.id);
+  if (post.status !== "scheduled") throw new HTTPException(409, { message: "This article isn't scheduled." });
+  await db.update(schema.posts).set({ status: "ready", scheduledAt: null, updatedAt: Date.now() }).where(eq(schema.posts.id, post.id));
+  await audit(db, c.get("workspaceId"), c.get("user").id, "post.unscheduled", `Cancelled the schedule for “${post.title}”`);
+  return c.json(await present(c, await loadPost(c, site.id)));
 });
 
 postRoutes.post("/:postId/unpublish", async (c) => {
@@ -438,6 +462,7 @@ postRoutes.post("/:postId/unpublish", async (c) => {
   const post = await loadPost(c, site.id);
   if (post.status !== "published") throw new HTTPException(409, { message: "This article isn't live." });
   const rows = await emitEvent(c.env, db, site, post, "post.unpublished");
+  await audit(db, c.get("workspaceId"), c.get("user").id, "post.unpublished", `Unpublished “${post.title}” on ${site.name}`);
   if (post.liveUrl) await pingIndexNow(site, [post.liveUrl], c.get("fetcher"));
   await db.update(schema.posts).set({ status: "draft", published: null, updatedAt: Date.now() }).where(eq(schema.posts.id, post.id));
   const fresh = await loadPost(c, site.id);

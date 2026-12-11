@@ -10,7 +10,8 @@ describe("crypto", () => {
     expect(ct).not.toContain("refresh-token-123");
     expect(await decryptSecret(ct, env.TOKEN_ENCRYPTION_KEY)).toBe("refresh-token-123");
     const [iv, body] = ct.split(".");
-    const flipped = `${iv}.${body!.slice(0, -2)}${body!.endsWith("A") ? "B" : "A"}${body!.slice(-1)}`;
+    const c = body!.at(-2)!;
+    const flipped = `${iv}.${body!.slice(0, -2)}${c === "A" ? "B" : "A"}${body!.slice(-1)}`;
     await expect(decryptSecret(flipped, env.TOKEN_ENCRYPTION_KEY)).rejects.toThrow();
   });
 
@@ -170,5 +171,12 @@ describe("CORS", () => {
       expect(res.headers.get("access-control-allow-methods")).toContain(method);
       expect(res.headers.get("access-control-allow-credentials")).toBe("true");
     }
+  });
+});
+
+describe("worker entry", () => {
+  it("exports only the default handler (other named exports stop the Workers runtime from starting)", async () => {
+    const mod = await import("../src/index");
+    expect(Object.keys(mod)).toEqual(["default"]);
   });
 });

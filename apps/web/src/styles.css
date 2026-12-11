@@ -416,3 +416,95 @@ code { font-size: .9em; background: var(--paper-2); padding: 1px 5px; border-rad
 .prompt { max-height: 320px; overflow: auto; white-space: pre-wrap; background: #fff; border: 1px solid var(--rule); border-radius: 8px; padding: 14px; font-size: 12.5px; line-height: 1.55; margin: 14px 0 8px; }
 .table td code { font-size: 12px; }
 @media (max-width: 760px) { .dest-list li { flex-direction: column; align-items: flex-start; } .dest-actions { justify-content: flex-start; } }
+
+/* ---------------------------------------------------------------- sign-in */
+.auth .or { display: flex; align-items: center; gap: 12px; color: var(--slate); font-size: 13px; margin: 2px 0; }
+.auth .or::before, .auth .or::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
+.auth .sent { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 20px 22px; }
+.auth .sent h2 { margin: 0 0 6px; }
+.auth .sent p { margin: 0 0 8px; }
+
+/* ---------------------------------------------------------------- team and settings */
+.table tr.pending td { color: var(--slate); }
+.table tr.pending strong { color: var(--ink); font-weight: 500; }
+.nowrap { white-space: nowrap; }
+.settings-block { margin-top: 36px; padding-top: 24px; border-top: 1px solid var(--rule); max-width: 720px; }
+.settings-block h2 { margin: 0 0 6px; }
+.check { display: grid; grid-template-columns: 20px 1fr; gap: 10px; align-items: start; cursor: pointer; }
+.check input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--moss); }
+.check small { display: block; color: var(--slate); font-size: 13px; margin-top: 2px; }
+.activity { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--rule); }
+.activity li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
+.activity small { color: var(--slate); white-space: nowrap; font-size: 12.5px; }
+@media (max-width: 640px) { .activity li { flex-direction: column; gap: 2px; } }
+
+/* ---------------------------------------------------------------- getting started */
+.onboarding { margin: 0 0 24px; }
+.onboarding h2 { margin: 0; }
+.onboarding ol { list-style: none; padding: 0; margin: 14px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 20px; }
+.onboarding li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; font-size: 14px; }
+.onboarding .step-mark { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--rule); display: grid; place-items: center; font-size: 11px; font-weight: 700; margin-top: 1px; }
+.onboarding li.done .step-mark { background: var(--moss); border-color: var(--moss); color: #fff; }
+.onboarding li.done strong { color: var(--slate); font-weight: 500; }
+.onboarding li.next .step-mark { border-color: var(--moss); box-shadow: 0 0 0 3px rgba(31, 107, 74, .15); }
+.onboarding li small { display: block; color: var(--slate); font-size: 12.5px; margin-top: 2px; }
+.count { font: 600 12px var(--body); color: var(--slate); background: var(--paper-2); border-radius: 99px; padding: 2px 8px; vertical-align: 3px; margin-left: 6px; }
+
+/* ---------------------------------------------------------------- scheduling */
+.chip.sched { background: #e3e9f6; color: #24406f; }
+.chip.warn { background: #fbf1c1; color: #5c4a00; }
+.schedule-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 18px; margin: 12px 0 0; padding: 16px 18px; }
+.schedule-form .field { margin: 0; }
+.schedule-form .fine { flex: 1 1 240px; margin: 0 0 6px; }
+.schedule-form .actions { display: flex; gap: 14px; align-items: center; margin-bottom: 4px; }
+.table td small { display: block; }
+
+/* ---------------------------------------------------------------- calendar */
+.cal-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.cal-nav { display: flex; align-items: center; gap: 10px; }
+.cal-nav h2 { margin: 0; min-width: 9.5em; text-align: center; }
+.cal-sum { margin: 0; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-left: 1px solid var(--rule); border-top: 1px solid var(--rule); margin-top: 14px; background: var(--card); border-radius: 10px; overflow: hidden; }
+.cal-wd { font-size: 12px; font-weight: 600; color: var(--slate); padding: 8px 10px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); background: var(--paper-2); }
+.cal-day { min-height: 112px; padding: 6px 6px 8px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cal-day.out { background: var(--paper); }
+.cal-day.out .cal-date { color: #a5aea8; }
+.cal-date { font-size: 12.5px; font-weight: 600; padding: 2px 4px; align-self: flex-start; border-radius: 6px; }
+.cal-day.today .cal-date { background: var(--moss); color: #fff; }
+.cal-entry { display: block; width: 100%; text-align: left; font: 500 12.5px/1.35 var(--body); padding: 4px 7px; border-radius: 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.cal-entry.published { background: #dcebe2; border: 1px solid #dcebe2; }
+.cal-entry.scheduled { background: var(--card); border: 1px dashed #7f93bd; }
+.cal-entry:hover { border-color: var(--moss); }
+.cal-time { color: var(--slate); font-variant-numeric: tabular-nums; }
+.cal-more { font-size: 12px; color: var(--slate); padding-left: 4px; }
+.cal-agenda { display: none; }
+.cal-key { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cal-key .cal-entry { display: inline-block; width: auto; cursor: default; }
+@media (max-width: 760px) {
+  .cal-grid { display: none; }
+  .cal-agenda { display: block; margin-top: 12px; }
+  .cal-agenda h3 { font-size: 14px; margin: 18px 0 6px; }
+  .cal-agenda ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .cal-agenda .cal-entry { white-space: normal; padding: 9px 11px; font-size: 14px; }
+  .cal-agenda .cal-entry small { display: block; color: var(--slate); font-size: 12.5px; }
+}
+
+/* ---------------------------------------------------------------- trends and health */
+.radar > .muted { margin-top: 16px; }
+.radar .card h2 { margin: 0 0 2px; }
+.num small.up { display: block; color: var(--moss-dark); font-weight: 600; }
+.tabs .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 6px; vertical-align: 2px; }
+.tabs .dot.warn { background: #d4a200; }
+.tabs .dot.fail { background: var(--down); }
+.health > .row-between { margin-top: 16px; align-items: start; }
+.health > .row-between .muted { margin: 0; max-width: 70ch; }
+.health-sum { font: 700 22px var(--display); margin: 20px 0 6px; display: flex; align-items: center; gap: 10px; }
+.health-sum span { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; }
+.health-sum.pass span { background: #dcebe2; color: var(--moss-dark); }
+.health-sum.warn span { background: #fbf1c1; color: #5c4a00; }
+.health-sum.fail span { background: #f8e6df; color: #6e2717; }
+.checks.big { max-width: 760px; gap: 14px; margin-top: 14px; }
+.checks.big li { font-size: 15px; grid-template-columns: 26px 1fr; }
+.checks.big small { font-size: 13.5px; color: var(--slate); }
+.checks.big .mark { width: 24px; height: 24px; font-size: 12px; }
+.radar > .fine { margin-top: 16px; }

@@ -81,13 +81,24 @@ export function makeDb(): Db {
   return drizzle(sqlite, { schema }) as unknown as Db;
 }
 
+/** Records emails instead of sending them. */
+export function fakeEmail() {
+  const mail: Array<{ to: string; subject: string; text: string; html?: string; from: unknown }> = [];
+  const sender = { send: async (m: { to: unknown; subject: string; text: string; html?: string; from: unknown }) => { mail.push({ ...m, to: String(m.to) }); return { messageId: `m${mail.length}` }; } };
+  return { sender, mail };
+}
+
+/** The first link in an email's text. */
+export const linkIn = (text: string) => /https?:\/\/\S+/.exec(text)?.[0] ?? "";
+
 export function setup(fetcher?: typeof fetch) {
   const db = makeDb();
   const app = createApp({ getDb: () => db, fetcher });
   const { queue, sent } = fakeQueue();
   const { bucket, objects } = fakeBucket();
   const deliveries = recordingQueue<{ deliveryId: string }>();
-  const testEnv: Bindings = { ...env, GSC_QUEUE: queue, IMAGES: bucket, DELIVERY_QUEUE: deliveries.queue };
+  const email = fakeEmail();
+  const testEnv: Bindings = { ...env, GSC_QUEUE: queue, IMAGES: bucket, DELIVERY_QUEUE: deliveries.queue, EMAIL: email.sender };
   const request = (path: string, init: RequestInit & { cookie?: string } = {}) => {
     const headers = new Headers(init.headers);
     if (init.cookie) headers.set("cookie", init.cookie);
@@ -100,5 +111,5 @@ export function setup(fetcher?: typeof fetch) {
     const token = await createSession(db, id, "vitest");
     return { id, cookie: `fs_session=${token}` };
   };
-  return { db, app, request, signIn, sent, env: testEnv, objects, deliveries: deliveries.sent };
+  return { db, app, request, signIn, sent, env: testEnv, objects, deliveries: deliveries.sent, mail: email.mail };
 }

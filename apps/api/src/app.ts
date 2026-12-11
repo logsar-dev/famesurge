@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { and, eq } from "drizzle-orm";
-import { can, type Role } from "@famesurge/shared";
+import { can, nextPathSchema, type Role } from "@famesurge/shared";
 import { cors } from "hono/cors";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
@@ -8,13 +8,15 @@ import { drizzle } from "drizzle-orm/d1";
 import { HTTPException } from "hono/http-exception";
 import { schema } from "@famesurge/db";
 import type { AppEnv, Bindings, Db } from "./env";
-import { encryptSecret, newId, randomToken, sha256Base64Url, sign, verify } from "./lib/crypto";
+import { encryptSecret, fromBase64Url, newId, randomToken, sha256Base64Url, sign, toBase64Url, verify } from "./lib/crypto";
 import { GSC_SCOPES, SIGN_IN_SCOPES, buildAuthUrl, exchangeCode } from "./lib/google";
 import { SESSION_COOKIE, SESSION_TTL_MS, createSession, deleteSession, getSessionUser } from "./lib/session";
 import { workspaceRoutes } from "./routes/workspaces";
 import { meRoute } from "./routes/me";
 import { V1Error, v1Routes } from "./routes/v1";
 import { upsertGoogleUser } from "./lib/users";
+import { emailAuthRoutes } from "./routes/email-auth";
+import { acceptInviteRoute, publicInviteRoutes } from "./routes/invites";
 
 const OAUTH_COOKIE = "fs_oauth";
 const OAUTH_TTL_S = 600;
@@ -88,6 +90,21 @@ export function createApp(deps: AppDeps = {}) {
 
   app.get("/health", (c) => c.json({ ok: true }));
 
+  /** Browser errors from the dashboard, written to Workers Logs. */
+  app.post("/client-errors", async (c) => {
+    if (c.env.AUTH_LIMITER && !(await c.env.AUTH_LIMITER.limit({ key: `client-error:${c.req.header("cf-connecting-ip") ?? ""}` })).success) return c.json({ ok: true });
+    const raw = await c.req.text();
+    if (raw.length > 8000) return c.json({ ok: true });
+    let e: { message?: unknown; stack?: unknown; url?: unknown } = {};
+    try {
+      e = JSON.parse(raw);
+    } catch {
+      /* not JSON */
+    }
+    console.error("client error", JSON.stringify({ message: String(e.message ?? "").slice(0, 500), stack: String(e.stack ?? "").slice(0, 3000), url: String(e.url ?? "").slice(0, 300), ua: c.req.header("user-agent") }));
+    return c.json({ ok: true });
+  });
+
   const cookieOpts = (env: Bindings) => ({
     httpOnly: true,
     secure: env.COOKIE_SECURE !== "false",
@@ -120,7 +137,12 @@ export function createApp(deps: AppDeps = {}) {
     );
   };
 
-  app.get("/auth/google/start", (c) => startOAuth(c, "s", SIGN_IN_SCOPES, false));
+  // `next` (a dashboard path, e.g. an invite link) rides in the signed cookie and is checked again on return.
+  app.get("/auth/google/start", (c) => {
+    const next = nextPathSchema.safeParse(c.req.query("next"));
+    const tail = next.success && next.data ? `s.${toBase64Url(new TextEncoder().encode(next.data))}` : "s";
+    return startOAuth(c, tail, SIGN_IN_SCOPES, false);
+  });
 
   app.get("/auth/google/connect", async (c) => {
     const back = (q: string) => c.redirect(`${c.env.APP_URL}/?${q}`);
@@ -167,7 +189,14 @@ export function createApp(deps: AppDeps = {}) {
       const user = await upsertGoogleUser(db, result.profile);
       const token = await createSession(db, user.id, c.req.header("user-agent") ?? null);
       setCookie(c, SESSION_COOKIE, token, { ...cookieOpts(c.env), maxAge: SESSION_TTL_MS / 1000 });
-      return c.redirect(`${c.env.APP_URL}/`);
+      let next = "/";
+      try {
+        const parsed = workspaceId ? nextPathSchema.safeParse(new TextDecoder().decode(fromBase64Url(workspaceId))) : null;
+        if (parsed?.success && parsed.data) next = parsed.data;
+      } catch {
+        /* ignore a malformed next */
+      }
+      return c.redirect(`${c.env.APP_URL}${next}`);
     }
 
     // Connecting: the person must still be signed in and allowed to manage sites.
@@ -215,6 +244,10 @@ export function createApp(deps: AppDeps = {}) {
     return c.json({ ok: true });
   });
 
+  // --- Email sign-in links and invite previews (no session yet) --------
+  app.route("/auth/email", emailAuthRoutes);
+  app.route("/invites", publicInviteRoutes);
+
   // --- Content API v1: API keys, not sessions -------------------------
   app.route("/v1", v1Routes as unknown as Hono<AppEnv>);
 
@@ -228,6 +261,7 @@ export function createApp(deps: AppDeps = {}) {
     await next();
   });
   authed.route("/me", meRoute);
+  authed.route("/invite", acceptInviteRoute);
   authed.route("/workspaces", workspaceRoutes);
   app.route("/", authed);
 

@@ -1,5 +1,6 @@
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { schema } from "@famesurge/db";
+import { alert } from "./alerts";
 import type { Bindings, Db, SyncMessage } from "../env";
 import { tryDecryptSecret } from "./crypto";
 import { GSC_PAGE_SIZE, GoogleApiError, querySearchAnalytics, refreshAccessToken } from "./google";
@@ -136,13 +137,28 @@ export async function syncDay(
     return "done";
   } catch (err) {
     if (err instanceof GoogleApiError && err.reauth) {
+      const wasOk = conn.status === "active";
       await db.update(schema.connections).set({ status: "error" }).where(eq(schema.connections.id, conn.id));
       await db.update(schema.sites).set({ syncStatus: "error", syncError: err.message }).where(eq(schema.sites.gscConnectionId, conn.id));
+      if (wasOk) {
+        await alert(env, db, site.workspaceId, {
+          subject: "Search Console stopped syncing",
+          lines: [`Google stopped letting FameSurge read Search Console for ${conn.accountLabel}: ${err.message}`, "Reconnect Google on the site's page to start syncing again. Nothing is lost; the missing days fill in after you reconnect."],
+          path: `/sites/${site.id}`,
+        });
+      }
       return "dropped";
     }
     if (err instanceof GoogleApiError && err.retryable) return "retry";
     const message = err instanceof Error ? err.message : "Sync failed";
     await db.update(schema.sites).set({ syncStatus: "error", syncError: message }).where(eq(schema.sites.id, site.id));
+    if (site.syncStatus !== "error") {
+      await alert(env, db, site.workspaceId, {
+        subject: `Search Console sync failed for ${site.name}`,
+        lines: [`FameSurge couldn't fetch Search Console data for ${site.name}: ${message}`, "It tries again tomorrow. If it keeps failing, check the property is still linked on the site's Settings tab."],
+        path: `/sites/${site.id}/settings`,
+      });
+    }
     console.error("gsc sync failed", msg, err);
     return "dropped";
   }

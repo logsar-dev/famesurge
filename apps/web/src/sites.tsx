@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { can, type GoogleConnectionResponse, type GscPropertyResponse, type MeResponse, type SiteResponse } from "@famesurge/shared";
+import { can, type GoogleConnectionResponse, type GscPropertyResponse, type MeResponse, type OnboardingResponse, type SiteResponse } from "@famesurge/shared";
 import { api, connectGoogleUrl } from "./api";
 import { Panel } from "./App";
 import { clearFlag, navigate, peekFlag } from "./router";
@@ -10,6 +10,8 @@ import { lazy, Suspense } from "react";
 const PostsView = lazy(() => import("./writer").then((m) => ({ default: m.PostsView })));
 const Writer = lazy(() => import("./writer").then((m) => ({ default: m.Writer })));
 const PublishingView = lazy(() => import("./publishing").then((m) => ({ default: m.PublishingView })));
+const TrendsView = lazy(() => import("./radar").then((m) => ({ default: m.TrendsView })));
+const HealthView = lazy(() => import("./radar").then((m) => ({ default: m.HealthView })));
 const Loading = () => <p className="muted">Loading…</p>;
 
 type Workspace = MeResponse["workspaces"][number];
@@ -72,6 +74,7 @@ export function SiteList({ ws }: { ws: Workspace }) {
               <button className="btn" onClick={() => setAdding(true)}>Add a site</button>
             </div>
           )}
+          <GettingStarted ws={ws} sites={sites} />
           {sites.some((s) => s.sync.daysStored > 0) ? (
             <WorkspaceOverview ws={ws} sites={sites} />
           ) : sites.length > 0 && (
@@ -119,6 +122,64 @@ export function SiteList({ ws }: { ws: Workspace }) {
         />
       )}
     </Panel>
+  );
+}
+
+// ------------------------------------------------------------------ getting started
+
+const STEPS: Array<{ key: keyof OnboardingResponse; label: string; detail: string }> = [
+  { key: "site", label: "Add a site", detail: "The website you want to grow." },
+  { key: "searchConsole", label: "Connect Search Console", detail: "On the site's Settings tab. Brings in 16 months of searches." },
+  { key: "article", label: "Write an article", detail: "Start from an idea on the Articles or Trends tab." },
+  { key: "publishing", label: "Set up publishing", detail: "Connect WordPress, add a webhook, or create an API key on the Publishing tab." },
+  { key: "published", label: "Publish or schedule it", detail: "Publish from the writer, or schedule it for later." },
+  { key: "team", label: "Invite your team", detail: "Editors, writers and viewers, from the Team page." },
+];
+
+function GettingStarted({ ws, sites }: { ws: Workspace; sites: SiteResponse[] }) {
+  const key = `fs:onboarding-hidden:${ws.id}`;
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [done, setDone] = useState<OnboardingResponse | null>(null);
+  useEffect(() => {
+    if (!hidden) api.onboarding(ws.id).then(setDone, () => undefined);
+  }, [ws.id, hidden, sites.length]);
+  if (hidden || !done || ws.role === "viewer") return null;
+  const count = STEPS.filter((s) => done[s.key]).length;
+  if (count === STEPS.length) return null;
+  const next = STEPS.find((s) => !done[s.key]);
+  const hide = () => {
+    try {
+      localStorage.setItem(key, "1");
+    } catch {
+      /* storage unavailable */
+    }
+    setHidden(true);
+  };
+  return (
+    <section className="card onboarding" aria-label="Getting started">
+      <div className="row-between">
+        <h2>Getting started <span className="count">{count} of {STEPS.length}</span></h2>
+        <button className="link small" onClick={hide}>Hide</button>
+      </div>
+      <ol>
+        {STEPS.map((s) => (
+          <li key={s.key} className={done[s.key] ? "done" : s === next ? "next" : ""}>
+            <span className="step-mark" aria-hidden="true">{done[s.key] ? "✓" : ""}</span>
+            <div>
+              <strong>{s.label}</strong>
+              {s === next && <small>{s.detail}</small>}
+            </div>
+            <span className="sr">{done[s.key] ? "done" : "to do"}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -222,7 +283,7 @@ function SiteForm({
 
 // ------------------------------------------------------------------ site page
 
-export type SiteView = "performance" | "posts" | "publishing" | "settings" | { page: string } | { post: string };
+export type SiteView = "performance" | "posts" | "publishing" | "settings" | "trends" | "health" | { page: string } | { post: string };
 
 export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; view: SiteView }) {
   const [site, setSite] = useState<SiteResponse | null>(null);
@@ -271,13 +332,17 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
       </p>
       <nav className="tabs" aria-label="Site">
         <a href={`/sites/${site.id}`} aria-current={tab === "performance" ? "page" : undefined} onClick={go(`/sites/${site.id}`)}>Performance</a>
+        <a href={`/sites/${site.id}/trends`} aria-current={tab === "trends" ? "page" : undefined} onClick={go(`/sites/${site.id}/trends`)}>Trends</a>
         <a href={`/sites/${site.id}/posts`} aria-current={tab === "posts" ? "page" : undefined} onClick={go(`/sites/${site.id}/posts`)}>Articles</a>
         <a href={`/sites/${site.id}/publishing`} aria-current={tab === "publishing" ? "page" : undefined} onClick={go(`/sites/${site.id}/publishing`)}>Publishing</a>
+        <a href={`/sites/${site.id}/health`} aria-current={tab === "health" ? "page" : undefined} onClick={go(`/sites/${site.id}/health`)}>
+          Health{site.health && site.health.status !== "pass" && <span className={`dot ${site.health.status}`} aria-label={site.health.status === "fail" ? "problems found" : "needs a look"} />}
+        </a>
         <a href={`/sites/${site.id}/settings`} aria-current={tab === "settings" ? "page" : undefined} onClick={go(`/sites/${site.id}/settings`)}>Settings</a>
       </nav>
       {flag && <p className={flag.ok ? "notice ok" : "notice"} role="status">{flag.text}</p>}
 
-      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
+      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "trends" ? <Suspense fallback={<Loading />}><TrendsView ws={ws} site={site} /></Suspense> : tab === "health" ? <Suspense fallback={<Loading />}><HealthView ws={ws} site={site} onChange={setSite} /></Suspense> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
       <SearchConsoleCard ws={ws} site={site} manage={manage} onChange={setSite} reload={load} />
 
       <SiteForm

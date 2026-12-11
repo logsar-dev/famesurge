@@ -21,7 +21,9 @@ import { parseDays } from "./performance";
 import { postRoutes } from "./posts";
 import { deleteImageObjects } from "./images";
 import { publishingRoutes } from "./publishing";
-import type { IdeaResponse } from "@famesurge/shared";
+import type { IdeaResponse, TrendRow, TrendsResponse } from "@famesurge/shared";
+import { audit } from "../lib/audit";
+import { runHealthCheck } from "../lib/health";
 
 /** Mounted at /workspaces/:workspaceId/sites. */
 export const siteRoutes = new Hono<AppEnv>();
@@ -73,6 +75,7 @@ async function present(db: Db, sites: SiteRow[]): Promise<SiteResponse[]> {
         newestDate: st?.newest ?? null,
       },
       last28Days: recent.get(s.id) ?? null,
+      health: s.health && s.healthCheckedAt ? { ...s.health, checkedAt: iso(s.healthCheckedAt) } : null,
       createdAt: iso(s.createdAt),
     };
   });
@@ -115,6 +118,13 @@ siteRoutes.post("/", async (c) => {
     createdAt: Date.now(),
   });
   const [site] = await present(db, [await loadSite(db, c.get("workspaceId"), id)]);
+  await audit(db, c.get("workspaceId"), c.get("user").id, "site.added", `Added the site ${input.name} (${input.url})`);
+  // First health check in the background, so the Health tab has something to show.
+  try {
+    c.executionCtx.waitUntil(runHealthCheck(c.env, db, id, c.get("fetcher")).catch(() => undefined));
+  } catch {
+    /* no execution context (tests): skip */
+  }
   return c.json(site, 201);
 });
 
@@ -149,6 +159,7 @@ siteRoutes.delete("/:siteId", async (c) => {
   const imgs = await db.select({ key: schema.images.key }).from(schema.images).where(eq(schema.images.siteId, site.id));
   await db.delete(schema.sites).where(eq(schema.sites.id, site.id));
   await deleteImageObjects(c.env, imgs.map((i) => i.key));
+  await audit(db, c.get("workspaceId"), c.get("user").id, "site.deleted", `Deleted the site ${site.name} (${site.url})`);
   return c.json({ ok: true });
 });
 
@@ -245,6 +256,78 @@ siteRoutes.get("/:siteId/cannibalization", async (c) => {
   const end = await newestDate(db, [site.id]);
   const range = end ? rangeEnding(end, days) : null;
   const res: CannibalizationResponse = { range, queries: range ? await cannibalization(db, site.id, range) : [] };
+  return c.json(res);
+});
+
+// --- Health -------------------------------------------------------------------
+
+/** Runs the health check now. At most once a minute per site. */
+siteRoutes.post("/:siteId/health", async (c) => {
+  requirePermission(c, "posts.write");
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  if (site.healthCheckedAt && Date.now() - site.healthCheckedAt < 60_000) throw new HTTPException(429, { message: "The check just ran. Try again in a minute." });
+  await runHealthCheck(c.env, db, site.id, c.get("fetcher"));
+  const [res] = await present(db, [await loadSite(db, c.get("workspaceId"), site.id)]);
+  return c.json(res);
+});
+
+// --- Trend Radar --------------------------------------------------------------
+
+/** New and rising searches over the last 14 days, from Search Console. */
+siteRoutes.get("/:siteId/trends", async (c) => {
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  const end = await newestDate(db, [site.id]);
+  if (!end) return c.json({ start: null, end: null, newQueries: [], rising: [] } satisfies TrendsResponse);
+  const cur = rangeEnding(end, 14);
+  const before = rangeEnding(cur.prevEnd, 14);
+  const history = rangeEnding(cur.prevEnd, 90);
+  const R = schema.gscRows;
+  const agg = {
+    query: R.query,
+    clicks: sql<number>`sum(${R.clicks})`,
+    impressions: sql<number>`sum(${R.impressions})`,
+    position: sql<number>`sum(${R.position} * ${R.impressions}) * 1.0 / max(sum(${R.impressions}), 1)`,
+  };
+  const now = await db.select(agg).from(R).where(and(eq(R.siteId, site.id), between(R.date, cur.start, cur.end))).groupBy(R.query).having(sql`sum(${R.impressions}) >= 3`);
+  const prev = await db
+    .select({ query: R.query, impressions: sql<number>`sum(${R.impressions})` })
+    .from(R)
+    .where(and(eq(R.siteId, site.id), between(R.date, before.start, before.end)))
+    .groupBy(R.query);
+  const seen = await db
+    .selectDistinct({ query: R.query })
+    .from(R)
+    .where(and(eq(R.siteId, site.id), between(R.date, history.start, history.end)));
+  const prevMap = new Map(prev.map((p) => [p.query, Number(p.impressions)]));
+  const seenSet = new Set(seen.map((s) => s.query));
+  const row = (x: (typeof now)[number]): TrendRow => ({
+    query: x.query,
+    clicks: Number(x.clicks),
+    impressions: Number(x.impressions),
+    previousImpressions: prevMap.get(x.query) ?? 0,
+    position: Math.round(Number(x.position) * 10) / 10,
+    page: null,
+  });
+  const newQueries = now.filter((x) => !seenSet.has(x.query)).map(row).sort((a, b) => b.impressions - a.impressions).slice(0, 25);
+  const rising = now
+    .map(row)
+    .filter((x) => seenSet.has(x.query) && x.previousImpressions >= 5 && x.impressions >= 20 && x.impressions >= x.previousImpressions * 1.5)
+    .sort((a, b) => b.impressions - b.previousImpressions - (a.impressions - a.previousImpressions))
+    .slice(0, 25);
+  const wanted = [...newQueries, ...rising].map((x) => x.query);
+  if (wanted.length) {
+    const pages = await db
+      .select({ query: R.query, page: R.page, n: sql<number>`sum(${R.impressions})` })
+      .from(R)
+      .where(and(eq(R.siteId, site.id), between(R.date, cur.start, cur.end), inArray(R.query, wanted)))
+      .groupBy(R.query, R.page);
+    const top = new Map<string, { page: string; n: number }>();
+    for (const p of pages) if (!top.has(p.query) || Number(p.n) > top.get(p.query)!.n) top.set(p.query, { page: p.page, n: Number(p.n) });
+    for (const x of [...newQueries, ...rising]) x.page = top.get(x.query)?.page ?? null;
+  }
+  const res: TrendsResponse = { start: cur.start, end: cur.end, newQueries, rising };
   return c.json(res);
 });
 

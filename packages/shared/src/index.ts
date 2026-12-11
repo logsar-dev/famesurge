@@ -46,6 +46,55 @@ export const updateMemberSchema = z.object({ role: z.enum(ROLES) });
 export interface MeResponse {
   user: { id: string; email: string; name: string | null; avatarUrl: string | null };
   workspaces: Array<{ id: string; name: string; role: Role }>;
+  /** Emails about failed publishes, syncs and health checks. */
+  emailAlerts: boolean;
+}
+
+export const updateMeSchema = z.object({ emailAlerts: z.boolean().optional(), name: z.string().trim().min(1).max(80).optional() });
+
+// ---------------------------------------------------------------- Email sign-in and invites
+export const emailSchema = z.string().trim().toLowerCase().max(254).email("Enter a valid email address");
+/** A path inside the dashboard to return to after signing in. */
+export const nextPathSchema = z
+  .string()
+  .max(300)
+  .regex(/^\/(?!\/)[\w\-./?=&%]*$/, "Invalid return path")
+  .optional();
+export const emailSignInSchema = z.object({ email: emailSchema, next: nextPathSchema });
+export const tokenSchema = z.object({ token: z.string().min(20).max(100) });
+
+export const createInviteSchema = z.object({ email: emailSchema, role: z.enum(["editor", "writer", "viewer"]) });
+export interface InviteResponse {
+  id: string;
+  email: string;
+  role: Exclude<Role, "owner">;
+  invitedBy: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+export interface InvitePreview {
+  workspaceName: string;
+  email: string;
+  role: Exclude<Role, "owner">;
+  invitedBy: string | null;
+  status: "pending" | "expired" | "accepted";
+}
+
+export interface OnboardingResponse {
+  site: boolean;
+  searchConsole: boolean;
+  article: boolean;
+  publishing: boolean;
+  published: boolean;
+  team: boolean;
+}
+
+export interface AuditEntry {
+  id: string;
+  action: string;
+  summary: string;
+  actor: string | null;
+  createdAt: string;
 }
 
 export interface WorkspaceResponse {
@@ -122,7 +171,39 @@ export interface SiteResponse {
     newestDate: string | null;
   };
   last28Days: { clicks: number; impressions: number } | null;
+  /** The latest nightly health check, or null before the first one. */
+  health: HealthResponse | null;
   createdAt: string;
+}
+
+export interface HealthResponse {
+  status: CheckStatus;
+  checkedAt: string;
+  checks: Array<{ id: string; label: string; status: CheckStatus; detail: string }>;
+  crawlers: Array<{ name: string; owner: string; allowed: boolean }>;
+  sitemapUrl: string | null;
+  sitemapUrls: number | null;
+}
+
+/** A search on the Trend Radar. */
+export interface TrendRow {
+  query: string;
+  clicks: number;
+  impressions: number;
+  /** Impressions in the 14 days before, for rising searches. */
+  previousImpressions: number;
+  position: number;
+  /** The site's page that shows most for it. */
+  page: string | null;
+}
+export interface TrendsResponse {
+  /** The 14 days compared, ending on the newest day with data. */
+  start: string | null;
+  end: string | null;
+  /** Searches the site started showing for in the last 14 days. */
+  newQueries: TrendRow[];
+  /** Searches whose impressions grew most against the 14 days before. */
+  rising: TrendRow[];
 }
 
 export interface GoogleConnectionResponse {
@@ -248,6 +329,8 @@ export interface PostSummary {
   status: PostStatus;
   words: number;
   updatedAt: string;
+  /** Set while the article is scheduled. */
+  scheduledAt: string | null;
 }
 
 export interface PostResponse {
@@ -268,8 +351,25 @@ export interface PostResponse {
   liveUrl: string | null;
   /** True when the article is live and the editor holds changes not yet sent to the site. */
   hasUnpublishedChanges: boolean;
+  /** Set while the article is scheduled. */
+  scheduledAt: string | null;
+  /** Why the last scheduled publish didn't happen. */
+  scheduleError: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export const scheduleSchema = z.object({ at: z.string().datetime({ offset: true, message: "Pick a date and time" }) });
+
+/** One article on the content calendar. */
+export interface CalendarEntry {
+  id: string;
+  siteId: string;
+  siteName: string;
+  title: string;
+  status: "scheduled" | "published";
+  /** When it's scheduled for, or when it went live. */
+  at: string;
 }
 
 export interface ImageResponse {

@@ -37,12 +37,31 @@ export interface Bindings {
   GEMINI_BASE_URL?: string;
   /** Public base URL for images; defaults to API_URL + "/media". */
   CDN_URL?: string;
+  /** Cloudflare Email Service binding for sign-in links, invites and alerts. */
+  EMAIL?: EmailSender;
+  /** Sender, e.g. "FameSurge <no-reply@mail.famesurge.com>". */
+  EMAIL_FROM?: string;
+  /** Rate limiter for sign-in and invite emails (per IP). */
+  AUTH_LIMITER?: RateLimit;
 }
 
-/** One Search Console day to fetch for one site. */
+/** The part of Cloudflare's send_email binding that FameSurge uses. */
+export interface EmailSender {
+  send(message: {
+    to: string | { email: string; name?: string };
+    from: string | { email: string; name?: string };
+    subject: string;
+    text: string;
+    html?: string;
+    replyTo?: string;
+  }): Promise<{ messageId: string }>;
+}
+
+/** One Search Console day to fetch for one site, or (with health) the nightly health check for a site. */
 export interface SyncMessage {
   siteId: string;
   date: string; // YYYY-MM-DD
+  health?: true;
 }
 
 /** Works with D1 in production and better-sqlite3 in tests. */

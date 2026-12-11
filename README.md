@@ -82,3 +82,22 @@ After that, pushes to `main` deploy through GitHub Actions once `DEPLOY_ENABLED`
 - Content API keys are stored as SHA-256 hashes; `RATE_LIMITER` allows 600 requests a minute per key.
 - IndexNow pings go out only after the site serves `/<key>.txt` and someone clicks Verify.
 - Docs: `pnpm --filter @famesurge/docs build`. The "Build with AI" prompt lives in `packages/shared/src/agent-prompt.ts` and is used by both the dashboard and the docs.
+
+## Accounts, email and the team
+
+- Sign in with Google or a one-time email link (20 minutes, single use, only a hash stored). No passwords.
+- Email goes through Cloudflare Email Service (`send_email` binding `EMAIL`, sender `EMAIL_FROM`). Without the binding (local dev) the sign-in link is returned as `devLink` and printed to the log.
+- Invites: owners invite by email; the link works for 7 days and only for the invited address. `AUTH_LIMITER` caps sign-in and invite emails at 10 a minute per IP, plus 5 sign-in emails an hour per address.
+- Alerts: owners and editors get emails when a delivery keeps failing (3rd attempt and final), a scheduled publish fails, a Search Console sync breaks, or a site newly fails its health check. Each person can turn them off in Settings.
+- Activity log (`audit_log`): team changes, publishing, schedules, destinations and API keys. Owners read it in Settings.
+
+## Scheduling, Trends and Health
+
+- Schedule from the writer; the `*/5 * * * *` cron publishes due posts (`lib/golive.ts`), claiming each row first so overlapping runs can't double-publish.
+- Calendar: `/workspaces/:id/calendar?from&to` across sites.
+- Trend Radar: new searches (none in the 90 days before) and rising searches (≥50% more impressions) over 14 days, from `gsc_rows`.
+- Health: nightly (queued with the daily sync) and on demand. Home page and noindex, robots.txt (RFC 9309 matching), sitemap, and AI crawler access. Every fetch is a public https address; redirects are followed by hand and checked at each hop.
+
+## famesurge.com blog
+
+`apps/site` serves `/blog/`, `/blog/<slug>/`, `/blog/feed.xml` and adds posts to `/sitemap.xml`, all read from the Content API with the secret `CONTENT_API_KEY` (a famesurge.com API key with both scopes), cached for 5 minutes. Each post reports its URL back to FameSurge once.

@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { schema } from "@famesurge/db";
+import { audit } from "../lib/audit";
 import {
   createApiKeySchema,
   createDestinationSchema,
@@ -108,6 +109,7 @@ publishingRoutes.post("/destinations", async (c) => {
     createdAt: Date.now(),
   };
   await c.get("db").insert(schema.destinations).values(row);
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "destination.added", `Connected ${row.kind === "wordpress" ? "WordPress" : "a webhook"} at ${new URL(row.url).host} to ${s.name}`);
   const res: DestinationCreated = {
     id: row.id,
     kind: row.kind,
@@ -128,6 +130,7 @@ publishingRoutes.patch("/destinations/:destinationId", async (c) => {
   const { active } = (await c.req.json().catch(() => ({}))) as { active?: unknown };
   if (typeof active !== "boolean") throw new HTTPException(400, { message: "Send { active: true | false }" });
   await c.get("db").update(schema.destinations).set({ active }).where(eq(schema.destinations.id, d.id));
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, active ? "destination.enabled" : "destination.disabled", `Turned ${active ? "on" : "off"} publishing to ${new URL(d.url).host}`);
   return c.json({ ok: true });
 });
 
@@ -142,6 +145,7 @@ publishingRoutes.post("/destinations/:destinationId/rotate", async (c) => {
     .update(schema.destinations)
     .set({ secretCiphertext: await encryptSecret(secret, c.env.TOKEN_ENCRYPTION_KEY) })
     .where(eq(schema.destinations.id, d.id));
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "destination.secret_rotated", `Made a new signing secret for the webhook at ${new URL(d.url).host}`);
   return c.json({ signingSecret: secret });
 });
 
@@ -150,6 +154,7 @@ publishingRoutes.delete("/destinations/:destinationId", async (c) => {
   const s = await site(c);
   const d = await destination(c, s.id);
   await c.get("db").delete(schema.destinations).where(eq(schema.destinations.id, d.id));
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "destination.removed", `Removed publishing to ${new URL(d.url).host} from ${s.name}`);
   return c.json({ ok: true });
 });
 
@@ -232,6 +237,7 @@ publishingRoutes.post("/api-keys", async (c) => {
     createdAt: Date.now(),
   };
   await c.get("db").insert(schema.apiKeys).values(row);
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "api_key.created", `Created the API key “${row.name}” (${row.prefix}…) for ${s.name}`);
   const res: ApiKeyCreated = { ...presentKey(row), key };
   return c.json(res, 201);
 });
@@ -243,7 +249,9 @@ publishingRoutes.delete("/api-keys/:keyId", async (c) => {
     .get("db")
     .update(schema.apiKeys)
     .set({ revokedAt: Date.now() })
-    .where(and(eq(schema.apiKeys.id, c.req.param("keyId")), eq(schema.apiKeys.siteId, s.id)));
+    .where(and(eq(schema.apiKeys.id, c.req.param("keyId")), eq(schema.apiKeys.siteId, s.id), isNull(schema.apiKeys.revokedAt)));
+  const [k] = await c.get("db").select({ name: schema.apiKeys.name, prefix: schema.apiKeys.prefix }).from(schema.apiKeys).where(and(eq(schema.apiKeys.id, c.req.param("keyId")), eq(schema.apiKeys.siteId, s.id)));
+  if (k) await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "api_key.revoked", `Revoked the API key “${k.name}” (${k.prefix}…) for ${s.name}`);
   return c.json({ ok: true });
 });
 

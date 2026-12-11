@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { schema } from "@famesurge/db";
+import { alert } from "./alerts";
 import type { Bindings, Db } from "../env";
 import { decryptSecret, newId, randomToken } from "./crypto";
 import { publicPost } from "./content";
@@ -274,9 +275,27 @@ export async function processDelivery(env: Bindings, db: Db, msg: DeliveryMessag
       updatedAt: now,
     })
     .where(eq(schema.deliveries.id, d.id));
+  // Tell the team after the third failure (about 35 minutes in) and when FameSurge gives up. Test pings don't alert.
+  if (d.eventType !== "ping" && (attempts === 3 || giveUp)) await deliveryAlert(env, db, d, dest, attempts, giveUp, r.error);
   if (giveUp) return "failed";
   await env.DELIVERY_QUEUE.send({ deliveryId: d.id }, { delaySeconds: Math.min(MAX_QUEUE_DELAY, delay) });
   return "retrying";
+}
+
+async function deliveryAlert(env: Bindings, db: Db, d: Delivery, dest: Destination, attempts: number, giveUp: boolean, error: string | null) {
+  const [site] = await db.select().from(schema.sites).where(eq(schema.sites.id, d.siteId)).limit(1);
+  if (!site) return;
+  const [post] = d.postId ? await db.select({ title: schema.posts.title }).from(schema.posts).where(eq(schema.posts.id, d.postId)).limit(1) : [];
+  const what = post ? `“${post.title || "Untitled"}”` : "An article";
+  const where = dest.kind === "wordpress" ? `WordPress at ${new URL(dest.url).host}` : `the webhook at ${new URL(dest.url).host}`;
+  await alert(env, db, site.workspaceId, {
+    subject: giveUp ? `Publishing failed on ${site.name}` : `Publishing to ${site.name} keeps failing`,
+    lines: [
+      `${what} (${d.eventType}) couldn't be sent to ${where} after ${attempts} tries. The last error: ${error ?? "no response"}.`,
+      giveUp ? "FameSurge has stopped retrying. Fix the problem on the site, then click Retry now in the delivery log." : "FameSurge keeps retrying for about a day. You can also fix the problem and click Retry now in the delivery log.",
+    ],
+    path: `/sites/${site.id}/publishing`,
+  });
 }
 
 /** Sends a failed or waiting delivery again now, with the same event ID. */

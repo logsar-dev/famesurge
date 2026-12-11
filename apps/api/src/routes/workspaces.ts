@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, between, desc, eq, isNotNull, lt, or, sql } from "drizzle-orm";
 import { schema } from "@famesurge/db";
 import {
   addMemberSchema,
@@ -18,7 +18,9 @@ import { siteRoutes } from "./sites";
 import { googleRoutes } from "./google";
 import { performanceRoutes } from "./performance";
 import { DAILY_AI_LIMIT, DAILY_IMAGE_LIMIT, imagesToday, usedToday } from "../lib/usage";
-import type { AiUsageResponse } from "@famesurge/shared";
+import type { AiUsageResponse, AuditEntry, CalendarEntry, OnboardingResponse } from "@famesurge/shared";
+import { workspaceInviteRoutes } from "./invites";
+import { audit } from "../lib/audit";
 import type { Context, MiddlewareHandler } from "hono";
 
 
@@ -58,6 +60,67 @@ const loadMembership: MiddlewareHandler<AppEnv> = async (c, next) => {
 workspaceRoutes.use("/:workspaceId", loadMembership);
 workspaceRoutes.use("/:workspaceId/*", loadMembership);
 workspaceRoutes.route("/:workspaceId/sites", siteRoutes);
+workspaceRoutes.route("/:workspaceId/invites", workspaceInviteRoutes);
+
+/** What a new workspace has done so far, for the getting-started checklist. */
+workspaceRoutes.get("/:workspaceId/onboarding", async (c) => {
+  const db = c.get("db");
+  const ws = c.get("workspaceId");
+  const one = async (q: Promise<unknown[]>) => (await q).length > 0;
+  const res: OnboardingResponse = {
+    site: await one(db.select({ id: schema.sites.id }).from(schema.sites).where(eq(schema.sites.workspaceId, ws)).limit(1)),
+    searchConsole: await one(db.select({ id: schema.sites.id }).from(schema.sites).where(and(eq(schema.sites.workspaceId, ws), isNotNull(schema.sites.gscProperty))).limit(1)),
+    article: await one(db.select({ id: schema.posts.id }).from(schema.posts).where(eq(schema.posts.workspaceId, ws)).limit(1)),
+    publishing: await one(
+      db.select({ id: schema.destinations.id }).from(schema.destinations).innerJoin(schema.sites, eq(schema.sites.id, schema.destinations.siteId)).where(eq(schema.sites.workspaceId, ws)).limit(1),
+    ) || await one(db.select({ id: schema.apiKeys.id }).from(schema.apiKeys).where(eq(schema.apiKeys.workspaceId, ws)).limit(1)),
+    published: await one(db.select({ id: schema.posts.id }).from(schema.posts).where(and(eq(schema.posts.workspaceId, ws), eq(schema.posts.status, "published"))).limit(1)),
+    team: (await db.select({ id: schema.memberships.userId }).from(schema.memberships).where(eq(schema.memberships.workspaceId, ws)).limit(2)).length > 1
+      || await one(db.select({ id: schema.invites.id }).from(schema.invites).where(eq(schema.invites.workspaceId, ws)).limit(1)),
+  };
+  return c.json(res);
+});
+
+/** Scheduled and published articles across every site, for the content calendar. */
+workspaceRoutes.get("/:workspaceId/calendar", async (c) => {
+  const from = Date.parse(`${c.req.query("from") ?? ""}T00:00:00Z`);
+  const to = Date.parse(`${c.req.query("to") ?? ""}T23:59:59Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > 93 * 86_400_000) {
+    throw new HTTPException(400, { message: "Pass from and to as YYYY-MM-DD, at most 3 months apart" });
+  }
+  const p = schema.posts;
+  const rows = await c
+    .get("db")
+    .select({ id: p.id, siteId: p.siteId, siteName: schema.sites.name, title: p.title, status: p.status, scheduledAt: p.scheduledAt, publishedAt: p.publishedAt })
+    .from(p)
+    .innerJoin(schema.sites, eq(schema.sites.id, p.siteId))
+    .where(
+      and(
+        eq(p.workspaceId, c.get("workspaceId")),
+        or(and(eq(p.status, "scheduled"), between(p.scheduledAt, from, to)), and(eq(p.status, "published"), between(p.publishedAt, from, to))),
+      ),
+    )
+    .limit(1000);
+  const res: CalendarEntry[] = rows
+    .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.siteName, title: r.title || "Untitled", status: r.status as "scheduled" | "published", at: iso((r.status === "scheduled" ? r.scheduledAt : r.publishedAt)!) }))
+    .sort((a, b) => a.at.localeCompare(b.at));
+  return c.json(res);
+});
+
+workspaceRoutes.get("/:workspaceId/audit", async (c) => {
+  requirePermission(c, "members.manage");
+  const before = Number(c.req.query("before")) || Number.MAX_SAFE_INTEGER;
+  const rows = await c
+    .get("db")
+    .select({ e: schema.auditLog, actor: sql<string | null>`coalesce(${schema.users.name}, ${schema.users.email})` })
+    .from(schema.auditLog)
+    .leftJoin(schema.users, eq(schema.users.id, schema.auditLog.actorId))
+    .where(and(eq(schema.auditLog.workspaceId, c.get("workspaceId")), lt(schema.auditLog.createdAt, before)))
+    .orderBy(desc(schema.auditLog.createdAt), desc(sql`audit_log.rowid`))
+    .limit(100);
+  const res: AuditEntry[] = rows.map((r) => ({ id: r.e.id, action: r.e.action, summary: r.e.summary, actor: r.actor, createdAt: iso(r.e.createdAt) }));
+  return c.json(res);
+});
 workspaceRoutes.route("/:workspaceId/google", googleRoutes);
 workspaceRoutes.route("/:workspaceId/performance", performanceRoutes);
 workspaceRoutes.get("/:workspaceId/ai-usage", async (c) => {
@@ -83,6 +146,7 @@ workspaceRoutes.patch("/:workspaceId", async (c) => {
   requirePermission(c, "workspace.update");
   const input = await body(c, updateWorkspaceSchema);
   await c.get("db").update(schema.workspaces).set({ name: input.name }).where(eq(schema.workspaces.id, c.get("workspaceId")));
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "workspace.renamed", `Renamed the workspace to ${input.name}`);
   return c.json({ ok: true });
 });
 
@@ -114,7 +178,7 @@ workspaceRoutes.post("/:workspaceId/members", async (c) => {
   requirePermission(c, "members.manage");
   const input = await body(c, addMemberSchema);
   const db = c.get("db");
-  const found = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, input.email)).limit(1);
+  const found = await db.select({ id: schema.users.id }).from(schema.users).where(sql`lower(${schema.users.email}) = ${input.email}`).limit(1);
   if (!found[0]) {
     throw new HTTPException(404, { message: "No FameSurge account uses that email yet. Ask them to sign in once, then add them." });
   }
@@ -125,8 +189,14 @@ workspaceRoutes.post("/:workspaceId/members", async (c) => {
     .limit(1);
   if (existing[0]) throw new HTTPException(409, { message: "That person is already in this workspace" });
   await db.insert(schema.memberships).values({ workspaceId: c.get("workspaceId"), userId: found[0].id, role: input.role, createdAt: Date.now() });
+  await audit(db, c.get("workspaceId"), c.get("user").id, "member.added", `Added ${input.email} as ${input.role}`);
   return c.json({ ok: true }, 201);
 });
+
+async function emailOf(c: Context<AppEnv>, userId: string): Promise<string> {
+  const rows = await c.get("db").select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
+  return rows[0]?.email ?? "a former member";
+}
 
 async function ownerCount(c: Context<AppEnv>): Promise<number> {
   const rows = await c
@@ -161,6 +231,7 @@ workspaceRoutes.patch("/:workspaceId/members/:userId", async (c) => {
     .update(schema.memberships)
     .set({ role: input.role })
     .where(and(eq(schema.memberships.workspaceId, c.get("workspaceId")), eq(schema.memberships.userId, userId)));
+  if (current !== input.role) await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "member.role_changed", `Changed ${await emailOf(c, userId)} from ${current} to ${input.role}`);
   return c.json({ ok: true });
 });
 
@@ -176,5 +247,6 @@ workspaceRoutes.delete("/:workspaceId/members/:userId", async (c) => {
     .get("db")
     .delete(schema.memberships)
     .where(and(eq(schema.memberships.workspaceId, c.get("workspaceId")), eq(schema.memberships.userId, userId)));
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, self ? "member.left" : "member.removed", self ? `${c.get("user").email} left the workspace` : `Removed ${await emailOf(c, userId)}`);
   return c.json({ ok: true });
 });

@@ -30,6 +30,12 @@ import type {
   Role,
   SiteResponse,
   WorkspaceResponse,
+  AuditEntry,
+  CalendarEntry,
+  InvitePreview,
+  InviteResponse,
+  TrendsResponse,
+  OnboardingResponse,
 } from "@famesurge/shared";
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? "http://localhost:8787";
@@ -66,6 +72,18 @@ const send = (method: string, data?: unknown): RequestInit => ({ method, body: d
 
 export const api = {
   me: () => call<MeResponse>("/me"),
+  updateMe: (input: { emailAlerts?: boolean; name?: string }) => call<{ ok: true }>("/me", send("PATCH", input)),
+  emailSignIn: (email: string, next?: string) => call<{ ok: true; devLink?: string }>("/auth/email/start", send("POST", { email, next })),
+  verifyEmailLink: (token: string) => call<{ ok: true }>("/auth/email/verify", send("POST", { token })),
+  invitePreview: (token: string) => call<InvitePreview>(`/invites/${encodeURIComponent(token)}`),
+  acceptInvite: (token: string) => call<{ workspaceId: string }>("/invite/accept", send("POST", { token })),
+  invites: (ws: string) => call<InviteResponse[]>(`/workspaces/${ws}/invites`),
+  invite: (ws: string, email: string, role: Exclude<Role, "owner">) => call<InviteResponse>(`/workspaces/${ws}/invites`, send("POST", { email, role })),
+  resendInvite: (ws: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/invites/${id}/resend`, send("POST")),
+  cancelInvite: (ws: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/invites/${id}`, send("DELETE")),
+  onboarding: (ws: string) => call<OnboardingResponse>(`/workspaces/${ws}/onboarding`),
+  audit: (ws: string) => call<AuditEntry[]>(`/workspaces/${ws}/audit`),
+  calendar: (ws: string, from: string, to: string) => call<CalendarEntry[]>(`/workspaces/${ws}/calendar?from=${from}&to=${to}`),
   signOut: () => call<{ ok: true }>("/auth/sign-out", send("POST")),
   createWorkspace: (name: string) => call<WorkspaceResponse>("/workspaces", send("POST", { name })),
   renameWorkspace: (id: string, name: string) => call<{ ok: true }>(`/workspaces/${id}`, send("PATCH", { name })),
@@ -90,6 +108,8 @@ export const api = {
     call<PagePerformance>(`/workspaces/${ws}/sites/${id}/page?url=${encodeURIComponent(url)}&days=${days}`),
   cannibalization: (ws: string, id: string) => call<CannibalizationResponse>(`/workspaces/${ws}/sites/${id}/cannibalization?days=90`),
 
+  trends: (ws: string, site: string) => call<TrendsResponse>(`/workspaces/${ws}/sites/${site}/trends`),
+  runHealthCheck: (ws: string, site: string) => call<SiteResponse>(`/workspaces/${ws}/sites/${site}/health`, send("POST")),
   ideas: (ws: string, site: string) => call<IdeaResponse[]>(`/workspaces/${ws}/sites/${site}/ideas`),
   aiUsage: (ws: string) => call<AiUsageResponse>(`/workspaces/${ws}/ai-usage`),
   posts: (ws: string, site: string) => call<PostSummary[]>(`/workspaces/${ws}/sites/${site}/posts`),
@@ -122,6 +142,8 @@ export const api = {
     call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/${id}`, send("DELETE")),
 
   publish: (ws: string, site: string, post: string) => call<PublishResult>(`/workspaces/${ws}/sites/${site}/posts/${post}/publish`, send("POST")),
+  schedule: (ws: string, site: string, post: string, at: string) => call<PostResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/schedule`, send("POST", { at })),
+  unschedule: (ws: string, site: string, post: string) => call<PostResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/schedule`, send("DELETE")),
   unpublish: (ws: string, site: string, post: string) => call<PublishResult>(`/workspaces/${ws}/sites/${site}/posts/${post}/unpublish`, send("POST")),
   destinations: (ws: string, site: string) => call<DestinationResponse[]>(`/workspaces/${ws}/sites/${site}/publishing/destinations`),
   addDestination: (ws: string, site: string, input: CreateDestinationInput) =>
@@ -185,4 +207,24 @@ export async function streamGeneration(path: string, onText: (t: string) => void
     }
   }
   throw new ApiRequestError(0, "network", "The connection dropped while writing. Your text may still be saved: reload the page in a minute.");
+}
+
+/** Sends browser errors to the API, which writes them to Workers Logs. At most 5 a page load. */
+export function reportErrors() {
+  let sent = 0;
+  const report = (message: string, stack?: string) => {
+    if (sent++ >= 5) return;
+    const body = JSON.stringify({ message, stack, url: window.location.pathname });
+    try {
+      void fetch(`${API_URL}/client-errors`, { method: "POST", body, headers: { "content-type": "text/plain" }, keepalive: true }).catch(() => undefined);
+    } catch {
+      /* ignore */
+    }
+  };
+  window.addEventListener("error", (e) => report(e.message, e.error instanceof Error ? e.error.stack : undefined));
+  window.addEventListener("unhandledrejection", (e) => {
+    const r = e.reason;
+    if (r instanceof ApiRequestError) return; // shown to the user already
+    report(r instanceof Error ? r.message : String(r), r instanceof Error ? r.stack : undefined);
+  });
 }
