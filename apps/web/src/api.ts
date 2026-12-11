@@ -5,7 +5,9 @@ import type {
   AiUsageResponse,
   Brief,
   CannibalizationResponse,
+  GenerateImageInput,
   IdeaResponse,
+  ImageResponse,
   PostResponse,
   PostSummary,
   StreamEvent,
@@ -40,7 +42,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     res = await fetch(`${API_URL}${path}`, {
       ...init,
       credentials: "include",
-      headers: init.body ? { "content-type": "application/json", ...init.headers } : init.headers,
+      headers: typeof init.body === "string" ? { "content-type": "application/json", ...init.headers } : init.headers,
     });
   } catch {
     throw new ApiRequestError(0, "network", "Can't reach FameSurge. Check your connection and try again.");
@@ -95,6 +97,21 @@ export const api = {
     call<{ id: string; title: string; metaDescription: string; content: string; createdAt: string }>(`/workspaces/${ws}/sites/${site}/posts/${id}/versions/${v}`),
   restoreVersion: (ws: string, site: string, id: string, v: string) =>
     call<PostResponse>(`/workspaces/${ws}/sites/${site}/posts/${id}/versions/${v}/restore`, send("POST")),
+
+  images: (ws: string, site: string, post: string) => call<ImageResponse[]>(`/workspaces/${ws}/sites/${site}/posts/${post}/images`),
+  generateImage: (ws: string, site: string, post: string, input: GenerateImageInput) =>
+    call<ImageResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/generate`, send("POST", input)),
+  uploadImage: (ws: string, site: string, post: string, file: File, alt: string, purpose: "featured" | "inline") => {
+    const fd = new FormData();
+    fd.set("file", file);
+    fd.set("alt", alt);
+    fd.set("purpose", purpose);
+    return call<ImageResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/upload`, { method: "POST", body: fd });
+  },
+  updateImage: (ws: string, site: string, post: string, id: string, alt: string) =>
+    call<ImageResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/${id}`, send("PATCH", { alt })),
+  deleteImage: (ws: string, site: string, post: string, id: string) =>
+    call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/${id}`, send("DELETE")),
 
   googleConnections: (ws: string) => call<GoogleConnectionResponse[]>(`/workspaces/${ws}/google/connections`),
   gscProperties: (ws: string, connectionId: string) => call<GscPropertyResponse[]>(`/workspaces/${ws}/google/connections/${connectionId}/properties`),

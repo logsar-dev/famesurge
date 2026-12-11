@@ -21,6 +21,7 @@ import { markdownToHtml } from "../lib/markdown";
 import { draftPrompt, outlinePrompt, parseDraft, type LinkCandidate, type SiteContext } from "../lib/prompts";
 import { newestDate, rangeEnding } from "../lib/performance";
 import { recordUsage, releaseGeneration, reserveGeneration } from "../lib/usage";
+import { deleteImageObjects, imageRoutes, loadImage, presentImage } from "./images";
 
 /** Mounted at /workspaces/:workspaceId/sites/:siteId/posts. */
 export const postRoutes = new Hono<AppEnv>();
@@ -49,7 +50,12 @@ async function loadPost(c: Context<AppEnv>, siteId: string): Promise<PostRow> {
   return rows[0];
 }
 
-const present = (p: PostRow): PostResponse => ({
+async function present(c: Context<AppEnv>, p: PostRow): Promise<PostResponse> {
+  const img = p.featuredImageId ? await loadImage(c.get("db"), p.workspaceId, p.siteId, p.featuredImageId) : null;
+  return { ...base(p), featuredImage: img ? presentImage(c.env, img) : null };
+}
+
+const base = (p: PostRow): Omit<PostResponse, "featuredImage"> => ({
   id: p.id,
   siteId: p.siteId,
   title: p.title,
@@ -105,12 +111,12 @@ postRoutes.post("/", async (c) => {
       createdAt: now,
       updatedAt: now,
     });
-  return c.json(present((await c.get("db").select().from(schema.posts).where(eq(schema.posts.id, id)))[0]!), 201);
+  return c.json(await present(c, (await c.get("db").select().from(schema.posts).where(eq(schema.posts.id, id)))[0]!), 201);
 });
 
 postRoutes.get("/:postId", async (c) => {
   const site = await loadSite(c);
-  return c.json(present(await loadPost(c, site.id)));
+  return c.json(await present(c, await loadPost(c, site.id)));
 });
 
 postRoutes.patch("/:postId", async (c) => {
@@ -119,13 +125,16 @@ postRoutes.patch("/:postId", async (c) => {
   if (input.status === "scheduled" || input.status === "published") requirePermission(c, "posts.publish");
   const site = await loadSite(c);
   const post = await loadPost(c, site.id);
+  if (input.featuredImageId && !(await loadImage(c.get("db"), c.get("workspaceId"), site.id, input.featuredImageId))) {
+    throw new HTTPException(400, { message: "That image doesn't belong to this site" });
+  }
   const patch = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
   await c
     .get("db")
     .update(schema.posts)
     .set({ ...patch, updatedAt: Date.now() })
     .where(eq(schema.posts.id, post.id));
-  return c.json(present(await loadPost(c, site.id)));
+  return c.json(await present(c, await loadPost(c, site.id)));
 });
 
 postRoutes.delete("/:postId", async (c) => {
@@ -133,7 +142,11 @@ postRoutes.delete("/:postId", async (c) => {
   const site = await loadSite(c);
   const post = await loadPost(c, site.id);
   if (post.status === "published") requirePermission(c, "posts.publish");
+  // The article's images go with it.
+  const imgs = await c.get("db").select({ key: schema.images.key }).from(schema.images).where(eq(schema.images.postId, post.id));
+  await c.get("db").delete(schema.images).where(eq(schema.images.postId, post.id));
   await c.get("db").delete(schema.posts).where(eq(schema.posts.id, post.id));
+  await deleteImageObjects(c.env, imgs.map((i) => i.key));
   return c.json({ ok: true });
 });
 
@@ -219,7 +232,7 @@ postRoutes.post("/:postId/versions/:versionId/restore", async (c) => {
     .update(schema.posts)
     .set({ title: rows[0].title, metaDescription: rows[0].metaDescription, content: rows[0].content, updatedAt: Date.now() })
     .where(eq(schema.posts.id, post.id));
-  return c.json(present(await loadPost(c, site.id)));
+  return c.json(await present(c, await loadPost(c, site.id)));
 });
 
 // --- AI: outline and draft, streamed as one JSON object per line ------------
@@ -351,3 +364,5 @@ postRoutes.post("/:postId/draft", async (c) => {
     await send({ done: true, versionId });
   });
 });
+
+postRoutes.route("/:postId/images", imageRoutes);

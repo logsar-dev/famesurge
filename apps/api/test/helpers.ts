@@ -20,7 +20,28 @@ export const env: Bindings = {
   SESSION_SECRET: "test-session-secret",
   COOKIE_SECURE: "false",
   GSC_QUEUE: undefined as unknown as Queue<SyncMessage>,
+  IMAGES: undefined as unknown as R2Bucket,
 };
+
+/** An in-memory R2 bucket with the calls the API uses. */
+export function fakeBucket() {
+  const objects = new Map<string, { bytes: Uint8Array; contentType?: string }>();
+  const bucket = {
+    put: async (key: string, value: Uint8Array, opts?: { httpMetadata?: { contentType?: string } }) => {
+      objects.set(key, { bytes: new Uint8Array(value), contentType: opts?.httpMetadata?.contentType });
+      return {};
+    },
+    get: async (key: string) => {
+      const o = objects.get(key);
+      if (!o) return null;
+      return { body: new Blob([o.bytes as Uint8Array<ArrayBuffer>]).stream(), httpMetadata: { contentType: o.contentType }, httpEtag: '"etag"' };
+    },
+    delete: async (keys: string | string[]) => {
+      for (const k of Array.isArray(keys) ? keys : [keys]) objects.delete(k);
+    },
+  } as unknown as R2Bucket;
+  return { bucket, objects };
+}
 
 /** A queue that records what was sent. */
 export function fakeQueue() {
@@ -51,11 +72,12 @@ export function setup(fetcher?: typeof fetch) {
   const db = makeDb();
   const app = createApp({ getDb: () => db, fetcher });
   const { queue, sent } = fakeQueue();
-  const testEnv: Bindings = { ...env, GSC_QUEUE: queue };
+  const { bucket, objects } = fakeBucket();
+  const testEnv: Bindings = { ...env, GSC_QUEUE: queue, IMAGES: bucket };
   const request = (path: string, init: RequestInit & { cookie?: string } = {}) => {
     const headers = new Headers(init.headers);
     if (init.cookie) headers.set("cookie", init.cookie);
-    if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+    if (typeof init.body === "string" && !headers.has("content-type")) headers.set("content-type", "application/json");
     return app.request(path, { ...init, headers }, testEnv);
   };
   const signIn = async (email: string) => {
@@ -64,5 +86,5 @@ export function setup(fetcher?: typeof fetch) {
     const token = await createSession(db, id, "vitest");
     return { id, cookie: `fs_session=${token}` };
   };
-  return { db, app, request, signIn, sent, env: testEnv };
+  return { db, app, request, signIn, sent, env: testEnv, objects };
 }

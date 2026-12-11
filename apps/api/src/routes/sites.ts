@@ -19,6 +19,7 @@ import { backfillDates, enqueueDays } from "../lib/sync";
 import { cannibalization, newestDate, pageSeries, pageTotals, queriesForPage, rangeEnding, topPages, topQueries, totalsFor, totalsSeries } from "../lib/performance";
 import { parseDays } from "./performance";
 import { postRoutes } from "./posts";
+import { deleteImageObjects } from "./images";
 import type { IdeaResponse } from "@famesurge/shared";
 
 /** Mounted at /workspaces/:workspaceId/sites. */
@@ -144,7 +145,9 @@ siteRoutes.delete("/:siteId", async (c) => {
   requirePermission(c, "sites.manage");
   const db = c.get("db");
   const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  const imgs = await db.select({ key: schema.images.key }).from(schema.images).where(eq(schema.images.siteId, site.id));
   await db.delete(schema.sites).where(eq(schema.sites.id, site.id));
+  await deleteImageObjects(c.env, imgs.map((i) => i.key));
   return c.json({ ok: true });
 });
 

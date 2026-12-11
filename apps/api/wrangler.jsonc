@@ -26,9 +26,25 @@
     "producers": [{ "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync" }],
     "consumers": [{ "queue": "famesurge-gsc-sync", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 6, "max_concurrency": 3 }]
   },
+  // Article images. Create once with: npx wrangler r2 bucket create famesurge-images
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "famesurge-images" }],
+  // Workers AI draws article images (FLUX.1 [schnell] by default; override with IMAGE_MODEL).
+  "ai": { "binding": "AI" },
   // Daily Search Console sync, 04:17 UTC.
   "triggers": { "crons": ["17 4 * * *"] },
   "env": {
+    // Local development: everything except Workers AI, which only runs on Cloudflare.
+    // Set IMAGE_PROVIDER=placeholder in .dev.vars to draw a flat image instead.
+    "local": {
+      "name": "famesurge-api-local",
+      "d1_databases": [{ "binding": "DB", "database_name": "famesurge-prod", "database_id": "0940bf77-937c-47ed-9500-7e382eea1063", "migrations_dir": "migrations" }],
+      "queues": {
+        "producers": [{ "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync" }],
+        "consumers": [{ "queue": "famesurge-gsc-sync", "max_batch_size": 10, "max_batch_timeout": 5 }]
+      },
+      "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "famesurge-images" }],
+      "triggers": { "crons": ["17 4 * * *"] }
+    },
     "staging": {
       "name": "famesurge-api-staging",
       "vars": {
@@ -45,7 +61,9 @@
         "producers": [{ "binding": "GSC_QUEUE", "queue": "famesurge-gsc-sync-staging" }],
         "consumers": [{ "queue": "famesurge-gsc-sync-staging", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 6, "max_concurrency": 3 }]
       },
-      "triggers": { "crons": ["17 4 * * *"] }
+      "triggers": { "crons": ["17 4 * * *"] },
+      "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "famesurge-images-staging" }],
+      "ai": { "binding": "AI" }
     }
   }
 }

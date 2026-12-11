@@ -123,7 +123,7 @@ export function SiteList({ ws }: { ws: Workspace }) {
 
 // ------------------------------------------------------------------ form
 
-type SiteInput = { name: string; url: string; niche?: string; voiceProfile?: { tone?: string; audience?: string; notes?: string } };
+type SiteInput = { name: string; url: string; niche?: string; voiceProfile?: { tone?: string; audience?: string; notes?: string; imageStyle?: string } };
 
 function SiteForm({
   title,
@@ -146,6 +146,7 @@ function SiteForm({
   const [tone, setTone] = useState(initial?.voiceProfile?.tone ?? "");
   const [audience, setAudience] = useState(initial?.voiceProfile?.audience ?? "");
   const [notes, setNotes] = useState(initial?.voiceProfile?.notes ?? "");
+  const [imageStyle, setImageStyle] = useState(initial?.voiceProfile?.imageStyle ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -156,7 +157,7 @@ function SiteForm({
     setError(null);
     setSaved(false);
     try {
-      await onSubmit({ name, url, niche, voiceProfile: { tone, audience, notes } });
+      await onSubmit({ name, url, niche, voiceProfile: { tone, audience, notes, imageStyle } });
       setSaved(true);
     } catch (err) {
       setError(errText(err, "Couldn't save the site."));
@@ -199,6 +200,11 @@ function SiteForm({
         <label className="field">
           <span>Notes for the writer</span>
           <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} maxLength={2000} placeholder="Use metric units. Never recommend pesticides." disabled={disabled} />
+        </label>
+        <label className="field">
+          <span>Image style</span>
+          <input value={imageStyle} onChange={(e) => setImageStyle(e.target.value)} maxLength={300} placeholder="Bright natural-light photography, warm greens, plenty of space" disabled={disabled} />
+          <small>How AI images for this site should look, so they're consistent across articles.</small>
         </label>
       </fieldset>
       {error && <p className="field-error" role="alert">{error}</p>}

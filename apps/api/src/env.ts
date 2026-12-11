@@ -17,6 +17,16 @@ export interface Bindings {
   /** Optional: send AI requests through Cloudflare AI Gateway instead of straight to Anthropic. */
   LLM_BASE_URL?: string;
   GSC_QUEUE: Queue<SyncMessage>;
+  /** Article images. */
+  IMAGES: R2Bucket;
+  /** Workers AI, for drawing images. */
+  AI?: Ai;
+  /** Workers AI model id for images; defaults to FLUX.1 [schnell]. */
+  IMAGE_MODEL?: string;
+  /** "placeholder" draws a flat image without Workers AI (local development). */
+  IMAGE_PROVIDER?: string;
+  /** Public base URL for images; defaults to API_URL + "/media". */
+  CDN_URL?: string;
 }
 
 /** One Search Console day to fetch for one site. */

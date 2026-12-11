@@ -40,6 +40,25 @@ export function createApp(deps: AppDeps = {}) {
 
   const app = new Hono<AppEnv>();
 
+  // Public article images, served straight from R2 with long caching. Registered before the security
+  // headers middleware so its same-origin resource policy doesn't stop other sites showing them.
+  app.get("/media/*", async (c) => {
+    const key = decodeURIComponent(c.req.path.slice("/media/".length));
+    if (!/^[\w-]+\/[\w-]+\/[\w.-]+$/.test(key)) return c.json({ error: { code: "not_found", message: "Image not found" } }, 404);
+    const obj = await c.env.IMAGES.get(key);
+    if (!obj) return c.json({ error: { code: "not_found", message: "Image not found" } }, 404);
+    return new Response(obj.body, {
+      headers: {
+        "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream",
+        "cache-control": "public, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox",
+        "cross-origin-resource-policy": "cross-origin",
+        etag: obj.httpEtag,
+      },
+    });
+  });
+
   app.use("*", secureHeaders());
   app.use("*", (c, next) =>
     cors({

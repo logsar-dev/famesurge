@@ -62,6 +62,13 @@ describe("seo checks", () => {
     expect(r).toMatchObject({ title: "warn", "title-keyword": "warn", meta: "fail", slug: "fail", h1: "warn", "heading-order": "warn", "internal-links": "warn", alt: "warn", length: "warn" });
   });
 
+  it("checks the featured image only when the post has that field", () => {
+    expect(byId(seoChecks(good, "https://greenthumb.ng")).featured).toBeUndefined();
+    expect(byId(seoChecks({ ...good, featuredImage: null }, "https://greenthumb.ng")).featured).toBe("warn");
+    expect(byId(seoChecks({ ...good, featuredImage: { alt: "" } }, "https://greenthumb.ng")).featured).toBe("warn");
+    expect(byId(seoChecks({ ...good, featuredImage: { alt: "Roots" } }, "https://greenthumb.ng")).featured).toBe("pass");
+  });
+
   it("matches the keyword as a phrase, not a substring", () => {
     const r = byId(seoChecks({ ...good, title: "Repotting snake plants made easy for every home", brief: { keyword: "pot" } }, "https://greenthumb.ng"));
     expect(r["title-keyword"]).toBe("warn");

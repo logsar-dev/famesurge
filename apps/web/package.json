@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@famesurge/shared": "workspace:*",
+    "@tiptap/extension-image": "^2.10",
     "@tiptap/extension-link": "^2.10",
     "@tiptap/extension-placeholder": "^2.10",
     "@tiptap/extension-table": "^2.10",

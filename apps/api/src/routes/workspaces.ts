@@ -17,7 +17,7 @@ import { body, iso, requirePermission } from "../lib/http";
 import { siteRoutes } from "./sites";
 import { googleRoutes } from "./google";
 import { performanceRoutes } from "./performance";
-import { DAILY_AI_LIMIT, usedToday } from "../lib/usage";
+import { DAILY_AI_LIMIT, DAILY_IMAGE_LIMIT, imagesToday, usedToday } from "../lib/usage";
 import type { AiUsageResponse } from "@famesurge/shared";
 import type { Context, MiddlewareHandler } from "hono";
 
@@ -61,7 +61,13 @@ workspaceRoutes.route("/:workspaceId/sites", siteRoutes);
 workspaceRoutes.route("/:workspaceId/google", googleRoutes);
 workspaceRoutes.route("/:workspaceId/performance", performanceRoutes);
 workspaceRoutes.get("/:workspaceId/ai-usage", async (c) => {
-  const res: AiUsageResponse = { used: await usedToday(c.get("db"), c.get("workspaceId")), limit: DAILY_AI_LIMIT };
+  const db = c.get("db");
+  const res: AiUsageResponse = {
+    used: await usedToday(db, c.get("workspaceId")),
+    limit: DAILY_AI_LIMIT,
+    images: await imagesToday(db, c.get("workspaceId")),
+    imageLimit: DAILY_IMAGE_LIMIT,
+  };
   return c.json(res);
 });
 

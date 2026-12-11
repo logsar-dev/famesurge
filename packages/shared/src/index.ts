@@ -83,6 +83,7 @@ export const voiceProfileSchema = z.object({
   tone: z.string().trim().max(200).optional(),
   audience: z.string().trim().max(200).optional(),
   notes: z.string().trim().max(2000).optional(),
+  imageStyle: z.string().trim().max(300).optional(),
 });
 export type VoiceProfileInput = z.infer<typeof voiceProfileSchema>;
 
@@ -232,6 +233,7 @@ export const updatePostSchema = z.object({
   content: z.string().max(400_000).optional(),
   status: z.enum(POST_STATUSES).optional(),
   brief: briefSchema.optional(),
+  featuredImageId: z.string().min(1).nullable().optional(),
 });
 export type UpdatePostInput = z.infer<typeof updatePostSchema>;
 
@@ -255,9 +257,37 @@ export interface PostResponse {
   outline: string;
   content: string;
   status: PostStatus;
+  featuredImage: ImageResponse | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export interface ImageResponse {
+  id: string;
+  url: string;
+  alt: string;
+  prompt: string;
+  source: "ai" | "upload";
+  width: number | null;
+  height: number | null;
+  createdAt: string;
+}
+
+export const generateImageSchema = z.object({
+  /** featured: the article's main image; inline: an image for one section. */
+  purpose: z.enum(["featured", "inline"]),
+  /** The heading (and nearby text) the inline image illustrates. */
+  section: z.string().trim().max(2000).optional(),
+  /** Use this description instead of asking Claude to write one. */
+  prompt: z.string().trim().min(10, "Describe the image in a few more words").max(1500).optional(),
+});
+export type GenerateImageInput = z.infer<typeof generateImageSchema>;
+
+export const updateImageSchema = z.object({ alt: z.string().trim().max(300) });
+
+/** Uploads FameSurge accepts. SVG is excluded: it can carry scripts. */
+export const UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
+export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
 export interface VersionSummary {
   id: string;
@@ -280,6 +310,8 @@ export interface IdeaResponse {
 export interface AiUsageResponse {
   used: number;
   limit: number;
+  images: number;
+  imageLimit: number;
 }
 
 /** Events in the outline and draft streams, one JSON object per line. */
@@ -338,7 +370,10 @@ const containsPhrase = (hay: string, needle: string) => {
  * Checks a post against on-page SEO basics. Pure: works on the server, in the browser and in tests.
  * `siteUrl` decides which links count as internal.
  */
-export function seoChecks(post: { title: string; slug: string; metaDescription: string; content: string; brief: Brief }, siteUrl: string): SeoCheck[] {
+export function seoChecks(
+  post: { title: string; slug: string; metaDescription: string; content: string; brief: Brief; featuredImage?: { alt: string } | null },
+  siteUrl: string,
+): SeoCheck[] {
   const kw = post.brief.keyword;
   const out: SeoCheck[] = [];
   const add = (id: string, label: string, status: CheckStatus, detail: string) => out.push({ id, label, status, detail });
@@ -417,6 +452,12 @@ export function seoChecks(post: { title: string; slug: string; metaDescription: 
     internal.length >= 2 ? "pass" : "warn",
     internal.length >= 2 ? `${internal.length} internal links.` : `${internal.length} internal link${internal.length === 1 ? "" : "s"}. Add at least 2 to related pages on this site.`,
   );
+
+  if (post.featuredImage !== undefined) {
+    if (!post.featuredImage) add("featured", "Featured image", "warn", "Add one: it shows when the article is shared and in some search results.");
+    else if (!post.featuredImage.alt.trim()) add("featured", "Featured image", "warn", "Describe the featured image in its alt text.");
+    else add("featured", "Featured image", "pass", "Set, with alt text.");
+  }
 
   const imgs = [...post.content.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
   if (imgs.length) {

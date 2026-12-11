@@ -17,7 +17,8 @@ import {
   type VersionSummary,
 } from "@famesurge/shared";
 import { api, streamGeneration } from "./api";
-import { ArticleEditor, ReadOnlyArticle } from "./editor";
+import { ArticleEditor, ReadOnlyArticle, type ImageRequest } from "./editor";
+import { FeaturedImage, ImageDialog } from "./images";
 import { navigate } from "./router";
 
 type Workspace = MeResponse["workspaces"][number];
@@ -227,6 +228,7 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
   const [aiError, setAiError] = useState<string | null>(null);
   const [showOutline, setShowOutline] = useState(false);
   const [preview, setPreview] = useState<{ title: string; content: string; when: string } | null>(null);
+  const [imageReq, setImageReq] = useState<ImageRequest | null>(null);
   const pending = useRef<UpdatePostInput>({});
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const write = can(ws.role, "posts.write");
@@ -423,12 +425,24 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
               <ReadOnlyArticle html={liveDraftHtml(live)} />
             </div>
           ) : (
-            <ArticleEditor html={post.content} onChange={(html) => edit({ content: html })} editable={write} />
+            <ArticleEditor html={post.content} onChange={(html) => edit({ content: html })} editable={write} onImage={setImageReq} />
           )}
           <p className="fine">{words.toLocaleString("en")} words{post.brief.wordCount ? ` · brief asks for about ${post.brief.wordCount.toLocaleString("en")}` : ""}</p>
         </div>
 
         <aside className="writer-side">
+          <FeaturedImage
+            ctx={{ ws: ws.id, site: site.id, post: postId }}
+            image={post.featuredImage}
+            write={write}
+            usage={usage}
+            onChange={async (img) => {
+              setPost((p) => (p ? { ...p, featuredImage: img } : p));
+              if (!img) await api.updatePost(ws.id, site.id, postId, { featuredImageId: null }).catch(() => undefined);
+              else if (img.id !== post.featuredImage?.id) await api.updatePost(ws.id, site.id, postId, { featuredImageId: img.id }).catch(() => undefined);
+              refreshSide();
+            }}
+          />
           <section className="card">
             <div className="row-between">
               <h2>SEO checks</h2>
@@ -530,6 +544,17 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
           )}
         </aside>
       </div>
+
+      {imageReq && (
+        <ImageDialog
+          ctx={{ ws: ws.id, site: site.id, post: postId }}
+          section={imageReq.section}
+          usage={usage}
+          onInsert={imageReq.insert}
+          onClose={() => setImageReq(null)}
+          onUsed={refreshSide}
+        />
+      )}
 
       {preview && (
         <div className="overlay" role="dialog" aria-modal="true" aria-label={`Version from ${preview.when}`} onClick={() => setPreview(null)}>

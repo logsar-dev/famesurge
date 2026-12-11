@@ -366,3 +366,26 @@ textarea.title-input { resize: none; field-sizing: content; min-height: 1.3em; w
 .prose td p, .prose th p { margin: 0; }
 .prose .selectedCell { background: #dcebe2; }
 .prose .tableWrapper { overflow-x: auto; }
+
+/* Images */
+.btn.small { padding: 8px 12px; font-size: 13px; }
+.featured .img-slot { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; margin: 10px 0; background: var(--paper-2); }
+.img-slot.empty, .img-slot.busy { display: grid; place-items: center; color: var(--slate); font-size: 13px; border: 1.5px dashed var(--rule); }
+.img-slot.busy { animation: pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .img-slot.busy { animation: none; } }
+.featured .field { margin-bottom: 8px; }
+.featured .actions { margin-top: 4px; }
+.prose img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 0 0 1em; }
+.prose img.ProseMirror-selectednode { outline: 3px solid var(--moss); }
+.img-dialog { width: min(720px, 100%); }
+.img-dialog h2 small { font: 400 14px var(--body); color: var(--slate); }
+.img-dialog .subtabs { margin: 12px 0 16px; }
+.img-preview { width: 100%; max-height: 420px; object-fit: contain; border-radius: 10px; background: var(--paper-2); }
+.drop { display: grid; place-items: center; gap: 4px; padding: 40px 20px; border: 1.5px dashed var(--rule); border-radius: 12px; background: #fff; cursor: pointer; text-align: center; }
+.drop:hover { border-color: var(--moss); }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.drop:focus-within { outline: 3px solid var(--moss); outline-offset: 2px; }
+.img-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.img-grid button { border: 0; padding: 0; background: none; cursor: pointer; border-radius: 8px; overflow: hidden; display: block; width: 100%; }
+.img-grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; }
+.img-grid button:hover img, .img-grid button:focus-visible img { outline: 3px solid var(--moss); outline-offset: -3px; }

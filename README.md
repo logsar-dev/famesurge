@@ -44,7 +44,7 @@ Edit `packages/db/src/schema.ts`, then `pnpm db:generate` and commit the new SQL
    npx wrangler secret put TOKEN_ENCRYPTION_KEY   # openssl rand -base64 32
    npx wrangler secret put SESSION_SECRET         # openssl rand -base64 32
    ```
-4. Create the sync queue once: `npx wrangler queues create famesurge-gsc-sync` (and `famesurge-gsc-sync-staging`).
+4. Create the sync queue and image bucket once: `npx wrangler queues create famesurge-gsc-sync` and `npx wrangler r2 bucket create famesurge-images` (plus the `-staging` versions).
 5. `pnpm --filter @famesurge/api db:migrate:production && pnpm --filter @famesurge/api deploy && pnpm --filter @famesurge/web deploy`
 
 ## Search Console sync
@@ -63,3 +63,11 @@ After that, pushes to `main` deploy through GitHub Actions once `DEPLOY_ENABLED`
 - OAuth and CMS tokens are AES-GCM encrypted with `TOKEN_ENCRYPTION_KEY` and never sent to the browser.
 - Every workspace query is scoped by membership; non-members get 404.
 - State-changing requests must come from the dashboard origin.
+
+## Images
+
+- Claude writes the image description, alt text and file name; Workers AI draws it (`IMAGE_MODEL`, default FLUX.1 [schnell]).
+- Files live in the `famesurge-images` R2 bucket and are served at `API_URL/media/...` (set `CDN_URL` to serve them from `cdn.famesurge.com` instead).
+- Uploads are checked by their bytes (JPEG, PNG, WebP, GIF; no SVG) and capped at 8 MB.
+- Each workspace can generate 30 AI images a day, counted separately from text.
+- Workers AI has no local mode, so `pnpm dev` runs the API with `--env local` and `IMAGE_PROVIDER=placeholder` in `.dev.vars` draws a flat image.

@@ -206,7 +206,7 @@ describe("AI outline and draft", () => {
     const res = await t.request(`${t.base}/${t.post.id}/outline`, { method: "POST", cookie: t.owner.cookie });
     expect(res.status).toBe(429);
     const u = (await (await t.request(`/workspaces/${t.ws.id}/ai-usage`, { cookie: t.owner.cookie })).json()) as { used: number; limit: number };
-    expect(u).toEqual({ used: DAILY_AI_LIMIT, limit: DAILY_AI_LIMIT });
+    expect(u).toMatchObject({ used: DAILY_AI_LIMIT, limit: DAILY_AI_LIMIT, images: 0 });
   });
 
   it("explains when no API key is configured", async () => {
