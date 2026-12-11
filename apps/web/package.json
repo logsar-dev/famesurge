@@ -13,6 +13,12 @@
   },
   "dependencies": {
     "@famesurge/shared": "workspace:*",
+    "@tiptap/extension-link": "^2.10",
+    "@tiptap/extension-placeholder": "^2.10",
+    "@tiptap/pm": "^2.10",
+    "@tiptap/react": "^2.10",
+    "@tiptap/starter-kit": "^2.10",
+    "marked": "^15",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

@@ -18,6 +18,7 @@
     "@famesurge/shared": "workspace:*",
     "drizzle-orm": "^0.36.0",
     "hono": "^4.6.0",
+    "marked": "^15",
     "zod": "^3.23.0"
   },
   "devDependencies": {

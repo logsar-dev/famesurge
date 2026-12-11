@@ -32,3 +32,43 @@ describe("validation", () => {
     expect(addMemberSchema.safeParse({ email: "ada@example.com", role: "owner" }).success).toBe(false);
   });
 });
+
+import { seoChecks, slugify, wordCount } from "./index";
+
+describe("seo checks", () => {
+  const good = {
+    title: "How to Repot a Snake Plant Without Hurting It",
+    slug: "repot-snake-plant",
+    metaDescription:
+      "Learn how to repot a snake plant step by step: when to do it, which pot and soil to use, and how to keep the roots healthy so it grows back fast.",
+    content:
+      "<p>Knowing how to repot a snake plant keeps it healthy for years.</p><h2>When to repot a snake plant</h2><p>Every two years. See <a href=\"https://www.greenthumb.ng/snake-plant-care\">care</a> and <a href=\"/soil\">soil</a>.</p><h2>Steps</h2><h3>Water first</h3><p>Then lift.</p><img src=\"a.jpg\" alt=\"Snake plant roots\">",
+    brief: { keyword: "repot a snake plant" },
+  };
+  const byId = (checks: ReturnType<typeof seoChecks>) => Object.fromEntries(checks.map((c) => [c.id, c.status]));
+
+  it("passes a well-formed article", () => {
+    const r = byId(seoChecks(good, "https://greenthumb.ng"));
+    expect(r).toMatchObject({ title: "pass", "title-keyword": "pass", meta: "pass", "meta-keyword": "pass", slug: "pass", h1: "pass", "heading-order": "pass", "heading-keyword": "pass", "intro-keyword": "pass", "internal-links": "pass", alt: "pass" });
+  });
+
+  it("flags common problems", () => {
+    const r = byId(
+      seoChecks(
+        { ...good, title: "Plants", metaDescription: "", slug: "", content: "<h1>Hi</h1><h4>Skip</h4><p>text <a href=\"https://other.com\">x</a></p><img src=\"b.jpg\">", brief: { keyword: "repot a snake plant", wordCount: 1000 } },
+        "https://greenthumb.ng",
+      ),
+    );
+    expect(r).toMatchObject({ title: "warn", "title-keyword": "warn", meta: "fail", slug: "fail", h1: "warn", "heading-order": "warn", "internal-links": "warn", alt: "warn", length: "warn" });
+  });
+
+  it("matches the keyword as a phrase, not a substring", () => {
+    const r = byId(seoChecks({ ...good, title: "Repotting snake plants made easy for every home", brief: { keyword: "pot" } }, "https://greenthumb.ng"));
+    expect(r["title-keyword"]).toBe("warn");
+  });
+
+  it("slugifies and counts words", () => {
+    expect(slugify("  How to Repot a Snake Plant — Ọ̀yọ́ edition! ")).toBe("how-to-repot-a-snake-plant-oyo-edition");
+    expect(wordCount("<p>One two</p><h2>Three</h2><ul><li>four</li></ul>")).toBe(4);
+  });
+});

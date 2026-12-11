@@ -12,6 +12,10 @@ export interface Bindings {
   SESSION_SECRET: string;
   COOKIE_SECURE: string;
   LLM_API_KEY?: string;
+  /** Anthropic model id; defaults to DEFAULT_MODEL in lib/llm.ts. */
+  LLM_MODEL?: string;
+  /** Optional: send AI requests through Cloudflare AI Gateway instead of straight to Anthropic. */
+  LLM_BASE_URL?: string;
   GSC_QUEUE: Queue<SyncMessage>;
 }
 

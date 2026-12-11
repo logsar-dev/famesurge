@@ -135,7 +135,7 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
   const [current, setCurrent] = useState<Workspace>(pick);
   const full = usePath();
   const path = full.split("?")[0]!;
-  const siteMatch = /^\/sites\/([\w-]+)(?:\/(settings|page))?/.exec(path);
+  const siteMatch = /^\/sites\/([\w-]+)(?:\/(settings|page|posts)(?:\/([\w-]+))?)?/.exec(path);
   const view = siteMatch ? "sites" : path.startsWith("/team") ? "members" : path.startsWith("/settings") ? "settings" : "sites";
   const [creating, setCreating] = useState(false);
 
@@ -214,7 +214,17 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
             key={`${current.id}:${siteMatch[1]}`}
             ws={current}
             siteId={siteMatch[1]!}
-            view={siteMatch[2] === "page" ? { page: new URLSearchParams(full.split("?")[1] ?? "").get("url") ?? "" } : siteMatch[2] === "settings" ? "settings" : "performance"}
+            view={
+              siteMatch[2] === "page"
+                ? { page: new URLSearchParams(full.split("?")[1] ?? "").get("url") ?? "" }
+                : siteMatch[2] === "posts"
+                  ? siteMatch[3]
+                    ? { post: siteMatch[3] }
+                    : "posts"
+                  : siteMatch[2] === "settings"
+                    ? "settings"
+                    : "performance"
+            }
           />
         ) : view === "sites" ? (
           <SiteList key={current.id} ws={current} />

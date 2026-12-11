@@ -15,6 +15,13 @@
       "when": 1796973534043,
       "tag": "0001_gsc_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796976698643,
+      "tag": "0002_posts",
+      "breakpoints": true
     }
   ]
 }

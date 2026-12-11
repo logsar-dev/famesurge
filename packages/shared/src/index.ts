@@ -202,3 +202,226 @@ export interface CannibalizationResponse {
   range: PerfRange | null;
   queries: Array<Metrics & { query: string; pages: Array<Metrics & { page: string; share: number }> }>;
 }
+
+// ---------------------------------------------------------------- Posts and the AI writer
+
+export const POST_STATUSES = ["draft", "ready", "scheduled", "published"] as const;
+export type PostStatus = (typeof POST_STATUSES)[number];
+
+export const briefSchema = z.object({
+  keyword: z.string().trim().min(2, "Enter the search the article should rank for").max(120),
+  audience: z.string().trim().max(200).optional(),
+  angle: z.string().trim().max(300).optional(),
+  notes: z.string().trim().max(3000).optional(),
+  wordCount: z.coerce.number().int().min(300).max(4000).optional(),
+});
+export type Brief = z.infer<typeof briefSchema>;
+
+export const createPostSchema = z.object({ brief: briefSchema, title: z.string().trim().max(200).optional() });
+
+export const updatePostSchema = z.object({
+  title: z.string().max(200).optional(),
+  slug: z
+    .string()
+    .trim()
+    .max(120)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$|^$/, "Use lowercase letters, numbers and hyphens")
+    .optional(),
+  metaDescription: z.string().max(400).optional(),
+  outline: z.string().max(20_000).optional(),
+  content: z.string().max(400_000).optional(),
+  status: z.enum(POST_STATUSES).optional(),
+  brief: briefSchema.optional(),
+});
+export type UpdatePostInput = z.infer<typeof updatePostSchema>;
+
+export interface PostSummary {
+  id: string;
+  siteId: string;
+  title: string;
+  keyword: string;
+  status: PostStatus;
+  words: number;
+  updatedAt: string;
+}
+
+export interface PostResponse {
+  id: string;
+  siteId: string;
+  title: string;
+  slug: string;
+  metaDescription: string;
+  brief: Brief;
+  outline: string;
+  content: string;
+  status: PostStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VersionSummary {
+  id: string;
+  source: "ai_draft" | "manual" | "restore";
+  title: string;
+  words: number;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+/** A search the site already shows for, but not near the top: a good article topic. */
+export interface IdeaResponse {
+  query: string;
+  impressions: number;
+  clicks: number;
+  position: number;
+  page: string;
+}
+
+export interface AiUsageResponse {
+  used: number;
+  limit: number;
+}
+
+/** Events in the outline and draft streams, one JSON object per line. */
+export type StreamEvent = { t: string } | { done: true; versionId?: string } | { error: string };
+
+export function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/g, "");
+}
+
+// ---------------------------------------------------------------- SEO checks
+
+export type CheckStatus = "pass" | "warn" | "fail";
+export interface SeoCheck {
+  id: string;
+  label: string;
+  status: CheckStatus;
+  detail: string;
+}
+
+const decode = (s: string) =>
+  s
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+
+export function htmlToText(html: string): string {
+  return decode(html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|h[1-6]|li|blockquote|div)>/gi, "\n").replace(/<[^>]+>/g, " "))
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s+/g, "\n")
+    .trim();
+}
+
+export function wordCount(html: string): number {
+  const text = htmlToText(html);
+  return text ? text.split(/\s+/).filter(Boolean).length : 0;
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const containsPhrase = (hay: string, needle: string) => {
+  const n = norm(needle);
+  return n.length > 0 && ` ${norm(hay)} `.includes(` ${n} `);
+};
+
+/**
+ * Checks a post against on-page SEO basics. Pure: works on the server, in the browser and in tests.
+ * `siteUrl` decides which links count as internal.
+ */
+export function seoChecks(post: { title: string; slug: string; metaDescription: string; content: string; brief: Brief }, siteUrl: string): SeoCheck[] {
+  const kw = post.brief.keyword;
+  const out: SeoCheck[] = [];
+  const add = (id: string, label: string, status: CheckStatus, detail: string) => out.push({ id, label, status, detail });
+
+  const t = post.title.trim();
+  if (!t) add("title", "Title", "fail", "Add a title.");
+  else if (t.length < 30) add("title", "Title", "warn", `${t.length} characters. Aim for 30–60 so it fills the search result.`);
+  else if (t.length > 60) add("title", "Title", "warn", `${t.length} characters. Google usually cuts titles after about 60.`);
+  else add("title", "Title", "pass", `${t.length} characters.`);
+  add(
+    "title-keyword",
+    "Keyword in title",
+    !t ? "fail" : containsPhrase(t, kw) ? "pass" : "warn",
+    containsPhrase(t, kw) ? `Includes “${kw}”.` : `Try to include “${kw}”.`,
+  );
+
+  const m = post.metaDescription.trim();
+  if (!m) add("meta", "Meta description", "fail", "Add a meta description: it's the text under the title in search results.");
+  else if (m.length < 120) add("meta", "Meta description", "warn", `${m.length} characters. Aim for 120–160.`);
+  else if (m.length > 160) add("meta", "Meta description", "warn", `${m.length} characters. Google usually cuts it after about 160.`);
+  else add("meta", "Meta description", "pass", `${m.length} characters.`);
+  if (m) add("meta-keyword", "Keyword in meta description", containsPhrase(m, kw) ? "pass" : "warn", containsPhrase(m, kw) ? "Included." : `Mention “${kw}”.`);
+
+  const slug = post.slug.trim();
+  if (!slug) add("slug", "URL slug", "fail", "Add a slug.");
+  else if (slug.length > 60) add("slug", "URL slug", "warn", `${slug.length} characters. Shorter slugs are easier to share.`);
+  else add("slug", "URL slug", "pass", `/${slug}`);
+
+  const headings = [...post.content.matchAll(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi)].map((h) => ({ level: Number(h[1]), text: htmlToText(h[2] ?? "") }));
+  const h1s = headings.filter((h) => h.level === 1).length;
+  const h2s = headings.filter((h) => h.level === 2).length;
+  if (h1s > 0) add("h1", "Headings", "warn", "The title is the page's main heading. Use H2 and H3 inside the article, not H1.");
+  else if (h2s < 2) add("h1", "Headings", "warn", `${h2s} section heading${h2s === 1 ? "" : "s"}. Break the article into at least 2 H2 sections.`);
+  else add("h1", "Headings", "pass", `${h2s} sections.`);
+  let skipped = false;
+  let prev = 1;
+  for (const h of headings) {
+    if (h.level > prev + 1) skipped = true;
+    prev = h.level;
+  }
+  if (headings.length) add("heading-order", "Heading order", skipped ? "warn" : "pass", skipped ? "A heading skips a level (for example H2 straight to H4)." : "No skipped levels.");
+  add(
+    "heading-keyword",
+    "Keyword in a heading",
+    headings.some((h) => containsPhrase(h.text, kw)) ? "pass" : "warn",
+    headings.some((h) => containsPhrase(h.text, kw)) ? "Included." : `Use “${kw}” or a close variant in at least one heading.`,
+  );
+
+  const text = htmlToText(post.content);
+  const words = text ? text.split(/\s+/).filter(Boolean) : [];
+  const first100 = words.slice(0, 100).join(" ");
+  add("intro-keyword", "Keyword early", containsPhrase(first100, kw) ? "pass" : "warn", containsPhrase(first100, kw) ? "In the first 100 words." : "Mention it in the first 100 words.");
+  const target = post.brief.wordCount;
+  if (words.length === 0) add("length", "Length", "fail", "No body text yet.");
+  else if (target && words.length < target * 0.8) add("length", "Length", "warn", `${words.length} words; the brief asks for about ${target}.`);
+  else add("length", "Length", "pass", `${words.length} words${target ? ` (brief: about ${target})` : ""}.`);
+
+  let host = "";
+  try {
+    host = new URL(siteUrl).host.replace(/^www\./, "");
+  } catch {
+    /* leave empty */
+  }
+  const hrefs = [...post.content.matchAll(/<a\b[^>]*href="([^"]*)"/gi)].map((a) => decode(a[1] ?? ""));
+  const internal = hrefs.filter((h) => {
+    if (h.startsWith("/") && !h.startsWith("//")) return true;
+    try {
+      return new URL(h).host.replace(/^www\./, "") === host;
+    } catch {
+      return false;
+    }
+  });
+  add(
+    "internal-links",
+    "Links to your own pages",
+    internal.length >= 2 ? "pass" : "warn",
+    internal.length >= 2 ? `${internal.length} internal links.` : `${internal.length} internal link${internal.length === 1 ? "" : "s"}. Add at least 2 to related pages on this site.`,
+  );
+
+  const imgs = [...post.content.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+  if (imgs.length) {
+    const missing = imgs.filter((i) => !/\balt="[^"]+"/i.test(i)).length;
+    add("alt", "Image alt text", missing ? "warn" : "pass", missing ? `${missing} of ${imgs.length} images have no alt text.` : `All ${imgs.length} images described.`);
+  }
+  return out;
+}

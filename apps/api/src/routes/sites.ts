@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, between, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { schema } from "@famesurge/db";
 import {
   createSiteSchema,
@@ -18,6 +18,8 @@ import { getGoogleConnection, propertiesFor } from "../lib/connections";
 import { backfillDates, enqueueDays } from "../lib/sync";
 import { cannibalization, newestDate, pageSeries, pageTotals, queriesForPage, rangeEnding, topPages, topQueries, totalsFor, totalsSeries } from "../lib/performance";
 import { parseDays } from "./performance";
+import { postRoutes } from "./posts";
+import type { IdeaResponse } from "@famesurge/shared";
 
 /** Mounted at /workspaces/:workspaceId/sites. */
 export const siteRoutes = new Hono<AppEnv>();
@@ -241,3 +243,59 @@ siteRoutes.get("/:siteId/cannibalization", async (c) => {
   const res: CannibalizationResponse = { range, queries: range ? await cannibalization(db, site.id, range) : [] };
   return c.json(res);
 });
+
+// --- Article ideas ----------------------------------------------------------
+
+/**
+ * Searches the site already appears for over the last 28 days, but outside the top results (average
+ * position 8 to 30): the quickest wins for a new or improved article.
+ */
+siteRoutes.get("/:siteId/ideas", async (c) => {
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  const end = await newestDate(db, [site.id]);
+  if (!end) return c.json([] satisfies IdeaResponse[]);
+  const r = rangeEnding(end, 28);
+  const R = schema.gscRows;
+  const where = and(eq(R.siteId, site.id), between(R.date, r.start, r.end));
+  const rows = await db
+    .select({
+      query: R.query,
+      impressions: sql<number>`sum(${R.impressions})`,
+      clicks: sql<number>`sum(${R.clicks})`,
+      position: sql<number>`sum(${R.position} * ${R.impressions}) * 1.0 / sum(${R.impressions})`,
+    })
+    .from(R)
+    .where(where)
+    .groupBy(R.query)
+    .having(sql`sum(${R.impressions}) >= 10 and sum(${R.position} * ${R.impressions}) * 1.0 / sum(${R.impressions}) between 8 and 30`)
+    .orderBy(desc(sql`sum(${R.impressions})`))
+    .limit(60);
+  // Searches for the site's own name are brand traffic, not article topics.
+  const squash = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const brands = [new URL(site.url).hostname.replace(/^www\./, "").split(".")[0] ?? "", squash(site.name)].filter((b) => b.length >= 4);
+  const topical = rows.filter((x) => !brands.some((b) => squash(x.query).includes(b))).slice(0, 20);
+  rows.length = 0;
+  rows.push(...topical);
+  if (rows.length === 0) return c.json([] satisfies IdeaResponse[]);
+  const pages = await db
+    .select({ query: R.query, page: R.page, impressions: sql<number>`sum(${R.impressions})` })
+    .from(R)
+    .where(and(where, inArray(R.query, rows.map((x) => x.query))))
+    .groupBy(R.query, R.page);
+  const top = new Map<string, { page: string; n: number }>();
+  for (const p of pages) {
+    const cur = top.get(p.query);
+    if (!cur || Number(p.impressions) > cur.n) top.set(p.query, { page: p.page, n: Number(p.impressions) });
+  }
+  const res: IdeaResponse[] = rows.map((x) => ({
+    query: x.query,
+    impressions: Number(x.impressions),
+    clicks: Number(x.clicks),
+    position: Number(x.position),
+    page: top.get(x.query)?.page ?? "",
+  }));
+  return c.json(res);
+});
+
+siteRoutes.route("/:siteId/posts", postRoutes);

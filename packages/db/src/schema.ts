@@ -152,3 +152,62 @@ export const jobs = sqliteTable(
   },
   (t) => ({ workspaceIdx: index("jobs_workspace_idx").on(t.workspaceId), statusIdx: index("jobs_status_idx").on(t.status) }),
 );
+
+export interface PostBrief {
+  keyword: string;
+  audience?: string;
+  angle?: string;
+  notes?: string;
+  wordCount?: number;
+}
+
+/** An article for one site. `content` is HTML from the editor; the AI writes Markdown that the browser converts. */
+export const posts = sqliteTable(
+  "posts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default(""),
+    slug: text("slug").notNull().default(""),
+    metaDescription: text("meta_description").notNull().default(""),
+    brief: text("brief", { mode: "json" }).$type<PostBrief>().notNull(),
+    outline: text("outline").notNull().default(""),
+    content: text("content").notNull().default(""),
+    status: text("status", { enum: ["draft", "ready", "scheduled", "published"] }).notNull().default("draft"),
+    createdBy: text("created_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => ({ siteIdx: index("posts_site_idx").on(t.siteId, t.updatedAt), workspaceIdx: index("posts_workspace_idx").on(t.workspaceId) }),
+);
+
+/** Saved snapshots of a post. */
+export const postVersions = sqliteTable(
+  "post_versions",
+  {
+    id: text("id").primaryKey(),
+    postId: text("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    metaDescription: text("meta_description").notNull(),
+    content: text("content").notNull(),
+    /** ai_draft: written by the AI; manual: saved by a person; restore: saved before restoring another version. */
+    source: text("source", { enum: ["ai_draft", "manual", "restore"] }).notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => ({ postIdx: index("post_versions_post_idx").on(t.postId, t.createdAt) }),
+);
+
+/** AI generations per workspace per UTC day, for the daily cap and cost tracking. */
+export const aiUsage = sqliteTable(
+  "ai_usage",
+  {
+    workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    generations: integer("generations").notNull().default(0),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.workspaceId, t.day] }) }),
+);

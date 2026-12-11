@@ -2,7 +2,15 @@ import type {
   ApiError,
   CreateSiteInput,
   GoogleConnectionResponse,
+  AiUsageResponse,
+  Brief,
   CannibalizationResponse,
+  IdeaResponse,
+  PostResponse,
+  PostSummary,
+  StreamEvent,
+  UpdatePostInput,
+  VersionSummary,
   GscPropertyResponse,
   PagePerformance,
   SitePerformance,
@@ -72,6 +80,22 @@ export const api = {
     call<PagePerformance>(`/workspaces/${ws}/sites/${id}/page?url=${encodeURIComponent(url)}&days=${days}`),
   cannibalization: (ws: string, id: string) => call<CannibalizationResponse>(`/workspaces/${ws}/sites/${id}/cannibalization?days=90`),
 
+  ideas: (ws: string, site: string) => call<IdeaResponse[]>(`/workspaces/${ws}/sites/${site}/ideas`),
+  aiUsage: (ws: string) => call<AiUsageResponse>(`/workspaces/${ws}/ai-usage`),
+  posts: (ws: string, site: string) => call<PostSummary[]>(`/workspaces/${ws}/sites/${site}/posts`),
+  createPost: (ws: string, site: string, brief: Brief, title?: string) =>
+    call<PostResponse>(`/workspaces/${ws}/sites/${site}/posts`, send("POST", { brief, title: title || undefined })),
+  post: (ws: string, site: string, id: string) => call<PostResponse>(`/workspaces/${ws}/sites/${site}/posts/${id}`),
+  updatePost: (ws: string, site: string, id: string, input: UpdatePostInput) =>
+    call<PostResponse>(`/workspaces/${ws}/sites/${site}/posts/${id}`, send("PATCH", input)),
+  deletePost: (ws: string, site: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/posts/${id}`, send("DELETE")),
+  versions: (ws: string, site: string, id: string) => call<VersionSummary[]>(`/workspaces/${ws}/sites/${site}/posts/${id}/versions`),
+  saveVersion: (ws: string, site: string, id: string) => call<{ saved: boolean }>(`/workspaces/${ws}/sites/${site}/posts/${id}/versions`, send("POST")),
+  version: (ws: string, site: string, id: string, v: string) =>
+    call<{ id: string; title: string; metaDescription: string; content: string; createdAt: string }>(`/workspaces/${ws}/sites/${site}/posts/${id}/versions/${v}`),
+  restoreVersion: (ws: string, site: string, id: string, v: string) =>
+    call<PostResponse>(`/workspaces/${ws}/sites/${site}/posts/${id}/versions/${v}/restore`, send("POST")),
+
   googleConnections: (ws: string) => call<GoogleConnectionResponse[]>(`/workspaces/${ws}/google/connections`),
   gscProperties: (ws: string, connectionId: string) => call<GscPropertyResponse[]>(`/workspaces/${ws}/google/connections/${connectionId}/properties`),
   disconnectGoogle: (ws: string, connectionId: string) => call<{ ok: true }>(`/workspaces/${ws}/google/connections/${connectionId}`, send("DELETE")),
@@ -81,3 +105,38 @@ export const connectGoogleUrl = (ws: string, siteId?: string) =>
   `${API_URL}/auth/google/connect?workspace=${encodeURIComponent(ws)}${siteId ? `&site=${encodeURIComponent(siteId)}` : ""}`;
 
 export const signInUrl = `${API_URL}/auth/google/start`;
+
+/**
+ * Starts an outline or draft and calls `onText` with each piece as it arrives.
+ * Resolves when the server reports it's done; rejects with the server's message on error.
+ */
+export async function streamGeneration(path: string, onText: (t: string) => void): Promise<{ versionId?: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { method: "POST", credentials: "include" });
+  } catch {
+    throw new ApiRequestError(0, "network", "Can't reach FameSurge. Check your connection and try again.");
+  }
+  if (!res.ok || !res.body) {
+    const err = (await res.json().catch(() => null)) as ApiError | null;
+    throw new ApiRequestError(res.status, err?.error.code ?? "error", err?.error.message ?? "Couldn't start writing. Try again.");
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let i: number;
+    while ((i = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line) as StreamEvent;
+      if ("t" in ev) onText(ev.t);
+      else if ("error" in ev) throw new ApiRequestError(502, "ai", ev.error);
+      else if ("done" in ev) return { versionId: ev.versionId };
+    }
+  }
+  throw new ApiRequestError(0, "network", "The connection dropped while writing. Your text may still be saved: reload the page in a minute.");
+}

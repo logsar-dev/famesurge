@@ -4,6 +4,12 @@ import { api, connectGoogleUrl } from "./api";
 import { Panel } from "./App";
 import { clearFlag, navigate, peekFlag } from "./router";
 import { PageDetail, SitePerformanceView, StatusChip, WorkspaceOverview } from "./performance";
+import { lazy, Suspense } from "react";
+
+// The editor is large; load it only when someone opens Articles.
+const PostsView = lazy(() => import("./writer").then((m) => ({ default: m.PostsView })));
+const Writer = lazy(() => import("./writer").then((m) => ({ default: m.Writer })));
+const Loading = () => <p className="muted">Loading…</p>;
 
 type Workspace = MeResponse["workspaces"][number];
 
@@ -209,7 +215,7 @@ function SiteForm({
 
 // ------------------------------------------------------------------ site page
 
-export type SiteView = "performance" | "settings" | { page: string };
+export type SiteView = "performance" | "posts" | "settings" | { page: string } | { post: string };
 
 export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; view: SiteView }) {
   const [site, setSite] = useState<SiteResponse | null>(null);
@@ -238,7 +244,8 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
 
   if (error) return <Panel title="Site"><p className="notice" role="alert">{error}</p><BackLink /></Panel>;
   if (!site) return <Panel title="Site"><p className="muted">Loading…</p></Panel>;
-  if (typeof view === "object") return <PageDetail ws={ws} site={site} url={view.page} />;
+  if (typeof view === "object" && "page" in view) return <PageDetail ws={ws} site={site} url={view.page} />;
+  if (typeof view === "object") return <section className="panel wide"><Suspense fallback={<Loading />}><Writer key={view.post} ws={ws} site={site} postId={view.post} /></Suspense></section>;
 
   // Coming back from Google lands on settings, where the Search Console card is.
   const tab = flag ? "settings" : view;
@@ -257,11 +264,12 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
       </p>
       <nav className="tabs" aria-label="Site">
         <a href={`/sites/${site.id}`} aria-current={tab === "performance" ? "page" : undefined} onClick={go(`/sites/${site.id}`)}>Performance</a>
+        <a href={`/sites/${site.id}/posts`} aria-current={tab === "posts" ? "page" : undefined} onClick={go(`/sites/${site.id}/posts`)}>Articles</a>
         <a href={`/sites/${site.id}/settings`} aria-current={tab === "settings" ? "page" : undefined} onClick={go(`/sites/${site.id}/settings`)}>Settings</a>
       </nav>
       {flag && <p className={flag.ok ? "notice ok" : "notice"} role="status">{flag.text}</p>}
 
-      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : <>
+      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : <>
       <SearchConsoleCard ws={ws} site={site} manage={manage} onChange={setSite} reload={load} />
 
       <SiteForm
