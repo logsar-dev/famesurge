@@ -9,11 +9,13 @@ export function navigate(to: string, opts: { replace?: boolean } = {}) {
   window.scrollTo(0, 0);
 }
 
-/** The current pathname, updated on navigate() and back/forward. */
+const here = () => window.location.pathname + window.location.search;
+
+/** The current path and query string, updated on navigate() and back/forward. */
 export function usePath(): string {
-  const [path, setPath] = useState(window.location.pathname);
+  const [path, setPath] = useState(here);
   useEffect(() => {
-    const update = () => setPath(window.location.pathname);
+    const update = () => setPath(here());
     listeners.add(update);
     window.addEventListener("popstate", update);
     return () => {

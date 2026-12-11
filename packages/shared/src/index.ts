@@ -135,3 +135,70 @@ export interface GscPropertyResponse {
   property: string;
   permission: string;
 }
+
+// ---------------------------------------------------------------- Performance
+
+/** Range lengths the dashboard offers: 7 days, 28 days, 3, 6 and 16 months. */
+export const RANGE_DAYS = [7, 28, 90, 180, 486] as const;
+export type RangeDays = (typeof RANGE_DAYS)[number];
+export const rangeSchema = z.coerce
+  .number()
+  .int()
+  .refine((n): n is RangeDays => (RANGE_DAYS as readonly number[]).includes(n), "Unsupported range")
+  .default(28);
+
+export interface Metrics {
+  clicks: number;
+  impressions: number;
+  /** clicks / impressions, 0-1 */
+  ctr: number;
+  /** Impression-weighted average position; null when there were no impressions. */
+  position: number | null;
+}
+
+export interface PerfRange {
+  days: number;
+  start: string;
+  end: string;
+  prevStart: string;
+  prevEnd: string;
+}
+
+export interface SeriesPoint extends Metrics {
+  date: string;
+}
+
+export interface RankedRow extends Metrics {
+  key: string;
+}
+
+export interface WorkspacePerformance {
+  range: PerfRange | null;
+  current: Metrics;
+  previous: Metrics;
+  series: SeriesPoint[];
+  sites: Array<{ id: string; name: string; url: string; current: Metrics; previous: Metrics; clicks: number[] }>;
+}
+
+export interface SitePerformance {
+  range: PerfRange | null;
+  current: Metrics;
+  previous: Metrics;
+  series: SeriesPoint[];
+  topPages: RankedRow[];
+  topQueries: RankedRow[];
+}
+
+export interface PagePerformance {
+  page: string;
+  range: PerfRange | null;
+  current: Metrics;
+  previous: Metrics;
+  series: SeriesPoint[];
+  queries: RankedRow[];
+}
+
+export interface CannibalizationResponse {
+  range: PerfRange | null;
+  queries: Array<Metrics & { query: string; pages: Array<Metrics & { page: string; share: number }> }>;
+}

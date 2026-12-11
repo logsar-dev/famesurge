@@ -2,12 +2,22 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
 import { schema } from "@famesurge/db";
-import { createSiteSchema, linkGscSchema, updateSiteSchema, type SiteResponse } from "@famesurge/shared";
+import {
+  createSiteSchema,
+  linkGscSchema,
+  updateSiteSchema,
+  type CannibalizationResponse,
+  type PagePerformance,
+  type SitePerformance,
+  type SiteResponse,
+} from "@famesurge/shared";
 import type { AppEnv, Db } from "../env";
 import { newId } from "../lib/crypto";
 import { body, iso, requirePermission } from "../lib/http";
 import { getGoogleConnection, propertiesFor } from "../lib/connections";
 import { backfillDates, enqueueDays } from "../lib/sync";
+import { cannibalization, newestDate, pageSeries, pageTotals, queriesForPage, rangeEnding, topPages, topQueries, totalsFor, totalsSeries } from "../lib/performance";
+import { parseDays } from "./performance";
 
 /** Mounted at /workspaces/:workspaceId/sites. */
 export const siteRoutes = new Hono<AppEnv>();
@@ -172,4 +182,62 @@ siteRoutes.delete("/:siteId/gsc", async (c) => {
     .set({ gscConnectionId: null, gscProperty: null, syncStatus: "idle", syncError: null, lastSyncedAt: null })
     .where(eq(schema.sites.id, site.id));
   return c.json({ ok: true });
+});
+
+// --- Performance ----------------------------------------------------------
+
+const EMPTY = { clicks: 0, impressions: 0, ctr: 0, position: null };
+const toKey = (r: { key: string; clicks: number; impressions: number; ctr: number; position: number | null }) => r;
+
+siteRoutes.get("/:siteId/performance", async (c) => {
+  const days = parseDays(c.req.query("days"));
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  const end = await newestDate(db, [site.id]);
+  if (!end) {
+    const res: SitePerformance = { range: null, current: EMPTY, previous: EMPTY, series: [], topPages: [], topQueries: [] };
+    return c.json(res);
+  }
+  const range = rangeEnding(end, days);
+  const [current, previous, series, pages, queries] = await Promise.all([
+    totalsFor(db, [site.id], range.start, range.end),
+    totalsFor(db, [site.id], range.prevStart, range.prevEnd),
+    totalsSeries(db, [site.id], range),
+    topPages(db, site.id, range),
+    topQueries(db, site.id, range),
+  ]);
+  const res: SitePerformance = { range, current, previous, series, topPages: pages.map(toKey), topQueries: queries.map(toKey) };
+  return c.json(res);
+});
+
+siteRoutes.get("/:siteId/page", async (c) => {
+  const days = parseDays(c.req.query("days"));
+  const page = c.req.query("url");
+  if (!page) throw new HTTPException(400, { message: "Say which page with ?url=" });
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  const end = await newestDate(db, [site.id]);
+  if (!end) {
+    const res: PagePerformance = { page, range: null, current: EMPTY, previous: EMPTY, series: [], queries: [] };
+    return c.json(res);
+  }
+  const range = rangeEnding(end, days);
+  const [current, previous, series, queries] = await Promise.all([
+    pageTotals(db, site.id, page, range.start, range.end),
+    pageTotals(db, site.id, page, range.prevStart, range.prevEnd),
+    pageSeries(db, site.id, page, range),
+    queriesForPage(db, site.id, page, range),
+  ]);
+  const res: PagePerformance = { page, range, current, previous, series, queries: queries.map(toKey) };
+  return c.json(res);
+});
+
+siteRoutes.get("/:siteId/cannibalization", async (c) => {
+  const days = parseDays(c.req.query("days") ?? "90");
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  const end = await newestDate(db, [site.id]);
+  const range = end ? rangeEnding(end, days) : null;
+  const res: CannibalizationResponse = { range, queries: range ? await cannibalization(db, site.id, range) : [] };
+  return c.json(res);
 });

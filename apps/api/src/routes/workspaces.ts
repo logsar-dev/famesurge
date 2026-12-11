@@ -16,6 +16,7 @@ import { newId } from "../lib/crypto";
 import { body, iso, requirePermission } from "../lib/http";
 import { siteRoutes } from "./sites";
 import { googleRoutes } from "./google";
+import { performanceRoutes } from "./performance";
 import type { Context, MiddlewareHandler } from "hono";
 
 
@@ -56,6 +57,7 @@ workspaceRoutes.use("/:workspaceId", loadMembership);
 workspaceRoutes.use("/:workspaceId/*", loadMembership);
 workspaceRoutes.route("/:workspaceId/sites", siteRoutes);
 workspaceRoutes.route("/:workspaceId/google", googleRoutes);
+workspaceRoutes.route("/:workspaceId/performance", performanceRoutes);
 
 workspaceRoutes.get("/:workspaceId", async (c) => {
   const ws = await c.get("db").select().from(schema.workspaces).where(eq(schema.workspaces.id, c.get("workspaceId"))).limit(1);

@@ -2,7 +2,11 @@ import type {
   ApiError,
   CreateSiteInput,
   GoogleConnectionResponse,
+  CannibalizationResponse,
   GscPropertyResponse,
+  PagePerformance,
+  SitePerformance,
+  WorkspacePerformance,
   MeResponse,
   MemberResponse,
   Role,
@@ -61,6 +65,12 @@ export const api = {
   linkGsc: (ws: string, id: string, connectionId: string, property: string) =>
     call<SiteResponse>(`/workspaces/${ws}/sites/${id}/gsc`, send("PUT", { connectionId, property })),
   unlinkGsc: (ws: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${id}/gsc`, send("DELETE")),
+
+  workspacePerformance: (ws: string, days: number) => call<WorkspacePerformance>(`/workspaces/${ws}/performance?days=${days}`),
+  sitePerformance: (ws: string, id: string, days: number) => call<SitePerformance>(`/workspaces/${ws}/sites/${id}/performance?days=${days}`),
+  pagePerformance: (ws: string, id: string, url: string, days: number) =>
+    call<PagePerformance>(`/workspaces/${ws}/sites/${id}/page?url=${encodeURIComponent(url)}&days=${days}`),
+  cannibalization: (ws: string, id: string) => call<CannibalizationResponse>(`/workspaces/${ws}/sites/${id}/cannibalization?days=90`),
 
   googleConnections: (ws: string) => call<GoogleConnectionResponse[]>(`/workspaces/${ws}/google/connections`),
   gscProperties: (ws: string, connectionId: string) => call<GscPropertyResponse[]>(`/workspaces/${ws}/google/connections/${connectionId}/properties`),

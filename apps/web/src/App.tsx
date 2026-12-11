@@ -133,8 +133,9 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
     return me.workspaces.find((w) => w.id === saved) ?? me.workspaces[0]!;
   };
   const [current, setCurrent] = useState<Workspace>(pick);
-  const path = usePath();
-  const siteMatch = /^\/sites\/([\w-]+)/.exec(path);
+  const full = usePath();
+  const path = full.split("?")[0]!;
+  const siteMatch = /^\/sites\/([\w-]+)(?:\/(settings|page))?/.exec(path);
   const view = siteMatch ? "sites" : path.startsWith("/team") ? "members" : path.startsWith("/settings") ? "settings" : "sites";
   const [creating, setCreating] = useState(false);
 
@@ -209,7 +210,12 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
             <button className="link" onClick={() => setCreating(false)}>Cancel</button>
           </Panel>
         ) : siteMatch ? (
-          <SitePage key={`${current.id}:${siteMatch[1]}`} ws={current} siteId={siteMatch[1]!} />
+          <SitePage
+            key={`${current.id}:${siteMatch[1]}`}
+            ws={current}
+            siteId={siteMatch[1]!}
+            view={siteMatch[2] === "page" ? { page: new URLSearchParams(full.split("?")[1] ?? "").get("url") ?? "" } : siteMatch[2] === "settings" ? "settings" : "performance"}
+          />
         ) : view === "sites" ? (
           <SiteList key={current.id} ws={current} />
         ) : view === "members" ? (

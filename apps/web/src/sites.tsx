@@ -3,6 +3,7 @@ import { can, type GoogleConnectionResponse, type GscPropertyResponse, type MeRe
 import { api, connectGoogleUrl } from "./api";
 import { Panel } from "./App";
 import { clearFlag, navigate, peekFlag } from "./router";
+import { PageDetail, SitePerformanceView, StatusChip, WorkspaceOverview } from "./performance";
 
 type Workspace = MeResponse["workspaces"][number];
 
@@ -64,7 +65,9 @@ export function SiteList({ ws }: { ws: Workspace }) {
               <button className="btn" onClick={() => setAdding(true)}>Add a site</button>
             </div>
           )}
-          {sites.length > 0 && (
+          {sites.some((s) => s.sync.daysStored > 0) ? (
+            <WorkspaceOverview ws={ws} sites={sites} />
+          ) : sites.length > 0 && (
             <ul className="site-list">
               {sites.map((s) => (
                 <li key={s.id}>
@@ -89,7 +92,7 @@ export function SiteList({ ws }: { ws: Workspace }) {
                         <small>No data yet</small>
                       )}
                     </span>
-                    <SyncChip site={s} />
+                    <StatusChip site={s} />
                   </a>
                 </li>
               ))}
@@ -110,14 +113,6 @@ export function SiteList({ ws }: { ws: Workspace }) {
       )}
     </Panel>
   );
-}
-
-function SyncChip({ site }: { site: SiteResponse }) {
-  const s = site.sync;
-  if (!site.gscProperty) return <span className="chip">Not connected</span>;
-  if (s.status === "error") return <span className="chip bad">Needs attention</span>;
-  if (s.status === "backfilling") return <span className="chip busy">Importing {Math.min(100, Math.round((s.daysStored / HISTORY_DAYS) * 100))}%</span>;
-  return <span className="chip good">Syncing daily</span>;
 }
 
 // ------------------------------------------------------------------ form
@@ -214,7 +209,9 @@ function SiteForm({
 
 // ------------------------------------------------------------------ site page
 
-export function SitePage({ ws, siteId }: { ws: Workspace; siteId: string }) {
+export type SiteView = "performance" | "settings" | { page: string };
+
+export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; view: SiteView }) {
   const [site, setSite] = useState<SiteResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const flag = useGoogleFlag();
@@ -241,6 +238,14 @@ export function SitePage({ ws, siteId }: { ws: Workspace; siteId: string }) {
 
   if (error) return <Panel title="Site"><p className="notice" role="alert">{error}</p><BackLink /></Panel>;
   if (!site) return <Panel title="Site"><p className="muted">Loading…</p></Panel>;
+  if (typeof view === "object") return <PageDetail ws={ws} site={site} url={view.page} />;
+
+  // Coming back from Google lands on settings, where the Search Console card is.
+  const tab = flag ? "settings" : view;
+  const go = (to: string) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    navigate(to);
+  };
 
   return (
     <section className="panel">
@@ -250,8 +255,13 @@ export function SitePage({ ws, siteId }: { ws: Workspace; siteId: string }) {
         <a href={site.url} target="_blank" rel="noreferrer">{site.url.replace(/^https?:\/\//, "")}</a>
         {site.niche ? ` · ${site.niche}` : ""}
       </p>
+      <nav className="tabs" aria-label="Site">
+        <a href={`/sites/${site.id}`} aria-current={tab === "performance" ? "page" : undefined} onClick={go(`/sites/${site.id}`)}>Performance</a>
+        <a href={`/sites/${site.id}/settings`} aria-current={tab === "settings" ? "page" : undefined} onClick={go(`/sites/${site.id}/settings`)}>Settings</a>
+      </nav>
       {flag && <p className={flag.ok ? "notice ok" : "notice"} role="status">{flag.text}</p>}
 
+      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : <>
       <SearchConsoleCard ws={ws} site={site} manage={manage} onChange={setSite} reload={load} />
 
       <SiteForm
@@ -282,6 +292,7 @@ export function SitePage({ ws, siteId }: { ws: Workspace; siteId: string }) {
           </button>
         </div>
       )}
+      </>}
     </section>
   );
 }
@@ -373,7 +384,7 @@ function SearchConsoleCard({
     <div className="card gsc">
       <div className="gsc-head">
         <h2>Search Console</h2>
-        {site.gscProperty && <SyncChip site={site} />}
+        {site.gscProperty && <StatusChip site={site} />}
       </div>
 
       {site.gscProperty && !changing ? (
