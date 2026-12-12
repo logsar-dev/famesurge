@@ -10,6 +10,7 @@ import { lazy, Suspense } from "react";
 const PostsView = lazy(() => import("./writer").then((m) => ({ default: m.PostsView })));
 const Writer = lazy(() => import("./writer").then((m) => ({ default: m.Writer })));
 const PublishingView = lazy(() => import("./publishing").then((m) => ({ default: m.PublishingView })));
+const OpportunitiesView = lazy(() => import("./opportunities").then((m) => ({ default: m.OpportunitiesView })));
 const TrendsView = lazy(() => import("./radar").then((m) => ({ default: m.TrendsView })));
 const HealthView = lazy(() => import("./radar").then((m) => ({ default: m.HealthView })));
 const Loading = () => <p className="muted">Loading…</p>;
@@ -283,7 +284,7 @@ function SiteForm({
 
 // ------------------------------------------------------------------ site page
 
-export type SiteView = "performance" | "posts" | "publishing" | "settings" | "trends" | "health" | { page: string } | { post: string };
+export type SiteView = "performance" | "posts" | "publishing" | "settings" | "trends" | "health" | "opportunities" | { page: string } | { post: string };
 
 export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; view: SiteView }) {
   const [site, setSite] = useState<SiteResponse | null>(null);
@@ -332,6 +333,7 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
       </p>
       <nav className="tabs" aria-label="Site">
         <a href={`/sites/${site.id}`} aria-current={tab === "performance" ? "page" : undefined} onClick={go(`/sites/${site.id}`)}>Performance</a>
+        <a href={`/sites/${site.id}/opportunities`} aria-current={tab === "opportunities" ? "page" : undefined} onClick={go(`/sites/${site.id}/opportunities`)}>Opportunities</a>
         <a href={`/sites/${site.id}/trends`} aria-current={tab === "trends" ? "page" : undefined} onClick={go(`/sites/${site.id}/trends`)}>Trends</a>
         <a href={`/sites/${site.id}/posts`} aria-current={tab === "posts" ? "page" : undefined} onClick={go(`/sites/${site.id}/posts`)}>Articles</a>
         <a href={`/sites/${site.id}/publishing`} aria-current={tab === "publishing" ? "page" : undefined} onClick={go(`/sites/${site.id}/publishing`)}>Publishing</a>
@@ -342,7 +344,7 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
       </nav>
       {flag && <p className={flag.ok ? "notice ok" : "notice"} role="status">{flag.text}</p>}
 
-      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "trends" ? <Suspense fallback={<Loading />}><TrendsView ws={ws} site={site} /></Suspense> : tab === "health" ? <Suspense fallback={<Loading />}><HealthView ws={ws} site={site} onChange={setSite} /></Suspense> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
+      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "opportunities" ? <Suspense fallback={<Loading />}><OpportunitiesView ws={ws} site={site} /></Suspense> : tab === "trends" ? <Suspense fallback={<Loading />}><TrendsView ws={ws} site={site} /></Suspense> : tab === "health" ? <Suspense fallback={<Loading />}><HealthView ws={ws} site={site} onChange={setSite} /></Suspense> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
       <SearchConsoleCard ws={ws} site={site} manage={manage} onChange={setSite} reload={load} />
 
       <SiteForm

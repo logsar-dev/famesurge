@@ -80,6 +80,50 @@ export interface InvitePreview {
   status: "pending" | "expired" | "accepted";
 }
 
+// ---------------------------------------------------------------- Opportunities
+
+/** Typical click-through rate for Google positions 1 to 10, used to spot titles that underperform. */
+export const EXPECTED_CTR = [0.28, 0.16, 0.11, 0.08, 0.065, 0.05, 0.04, 0.033, 0.028, 0.025];
+export const expectedCtr = (position: number) => EXPECTED_CTR[Math.min(9, Math.max(0, Math.round(position) - 1))]!;
+
+export interface Opportunity {
+  query: string | null;
+  page: string | null;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+  /** Decay: clicks in the 28 days before. */
+  previousClicks?: number;
+  /** Low CTR: the click rate pages at this position usually get. */
+  expectedCtr?: number;
+  /** The FameSurge article published at this page, if there is one. */
+  postId: string | null;
+}
+export interface OpportunitiesResponse {
+  start: string | null;
+  end: string | null;
+  /** Searches at positions 8 to 20: a better article can reach page one. */
+  striking: Opportunity[];
+  /** Pages on page one whose click rate is under half the usual for their position. */
+  lowCtr: Opportunity[];
+  /** Pages that lost at least 30% of their clicks against the 28 days before. */
+  decay: Opportunity[];
+  /** Searches with real demand where no page ranks in the top 20. */
+  missing: Opportunity[];
+}
+export interface TitleSuggestion {
+  title: string;
+  metaDescription: string;
+  why: string;
+}
+export interface TitleSuggestionsResponse {
+  current: { title: string | null; metaDescription: string | null };
+  queries: string[];
+  suggestions: TitleSuggestion[];
+}
+export const titleSuggestionsSchema = z.object({ page: z.string().url().max(2000) });
+
 export interface OnboardingResponse {
   site: boolean;
   searchConsole: boolean;
@@ -380,8 +424,14 @@ export interface ImageResponse {
   source: "ai" | "upload";
   width: number | null;
   height: number | null;
+  /** File size in bytes and format, for image SEO checks. */
+  bytes: number;
+  contentType: string;
   createdAt: string;
 }
+
+/** Images over this size slow pages down; the content score flags them. */
+export const IMAGE_SIZE_BUDGET = 300 * 1024;
 
 export const generateImageSchema = z.object({
   /** featured: the article's main image; inline: an image for one section. */
@@ -666,3 +716,4 @@ export interface IndexNowResponse {
   verifiedAt: string | null;
 }
 export * from "./agent-prompt";
+export * from "./content-score";

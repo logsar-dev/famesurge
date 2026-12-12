@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { MAX_UPLOAD_BYTES, UPLOAD_TYPES, type AiUsageResponse, type ImageResponse } from "@famesurge/shared";
+import { IMAGE_SIZE_BUDGET, MAX_UPLOAD_BYTES, UPLOAD_TYPES, type AiUsageResponse, type ImageResponse } from "@famesurge/shared";
 import { api } from "./api";
+
+const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const fmt = (t: string) => t.replace("image/", "").toUpperCase().replace("JPEG", "JPG");
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -31,7 +34,7 @@ export function FeaturedImage({
   usage: AiUsageResponse | null;
   onChange: (img: ImageResponse | null) => void;
 }) {
-  const [busy, setBusy] = useState<null | "generate" | "upload">(null);
+  const [busy, setBusy] = useState<null | "generate" | "upload" | "describe">(null);
   const [error, setError] = useState<string | null>(null);
   const [alt, setAlt] = useState(image?.alt ?? "");
   const file = useRef<HTMLInputElement>(null);
@@ -64,8 +67,39 @@ export function FeaturedImage({
         <div className="img-slot empty">No featured image yet</div>
       )}
       {image && (
+        <p className="img-facts">
+          <span className={image.bytes > IMAGE_SIZE_BUDGET ? "warn" : ""}>{kb(image.bytes)}</span> · {fmt(image.contentType)}
+          {image.width && image.height ? ` · ${image.width}×${image.height}` : ""}
+          {image.bytes > IMAGE_SIZE_BUDGET && <small> Over {kb(IMAGE_SIZE_BUDGET)}: it may slow the page down.</small>}
+        </p>
+      )}
+      {image && (
         <label className="field">
-          <span>Alt text</span>
+          <span className="row-between">
+            Alt text
+            {write && (
+              <button
+                type="button"
+                className="link small"
+                disabled={!!busy}
+                onClick={async () => {
+                  setBusy("describe");
+                  setError(null);
+                  try {
+                    const next = await api.describeImage(ctx.ws, ctx.site, ctx.post, image.id);
+                    setAlt(next.alt);
+                    onChange(next);
+                  } catch (e) {
+                    setError(errText(e, "Couldn't describe the image."));
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              >
+                {busy === "describe" ? "Looking…" : alt ? "Rewrite with AI" : "Write with AI"}
+              </button>
+            )}
+          </span>
           <input
             value={alt}
             maxLength={300}

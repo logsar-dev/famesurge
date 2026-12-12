@@ -97,7 +97,7 @@ interface Fetched {
 }
 
 /** GET with up to 4 redirects, each hop checked as a public https address. Reads at most 3 MB. */
-async function get(fetcher: typeof fetch, url: string): Promise<Fetched> {
+export async function get(fetcher: typeof fetch, url: string): Promise<Fetched> {
   let current = url;
   for (let hop = 0; hop < 5; hop++) {
     if (!isPublicHttpsUrl(current)) return { url: current, status: null, text: "", error: current.startsWith("http:") ? "redirects to a page without https" : "isn't a public https address" };

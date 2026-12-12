@@ -97,3 +97,14 @@ export async function* streamText(opts: GenerateOptions, fetcher: typeof fetch =
   }
   return usage;
 }
+
+/** The whole reply at once, for work that isn't streamed to a browser (title ideas, Autopilot drafts). */
+export async function generateText(opts: GenerateOptions, fetcher: typeof fetch = fetch): Promise<{ text: string; usage: Usage }> {
+  const gen = streamText(opts, fetcher);
+  let text = "";
+  for (;;) {
+    const r = await gen.next();
+    if (r.done) return { text, usage: r.value };
+    text += r.value;
+  }
+}

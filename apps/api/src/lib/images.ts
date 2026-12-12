@@ -1,5 +1,5 @@
 import type { Bindings } from "../env";
-import { LlmError, streamText, type Usage } from "./llm";
+import { DEFAULT_MODEL, LlmError, streamText, type Usage } from "./llm";
 
 /** FLUX.2 [klein] 9B: wide images, about 1.5 cents each. FLUX.1 [schnell] is cheaper but square only. */
 export const DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-9b";
@@ -7,7 +7,7 @@ export const DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-9b";
 /** Featured images near the 1.91:1 social-card shape; images inside articles at 16:10. Multiples of 32. */
 export const IMAGE_SIZES = { featured: { width: 1216, height: 640 }, inline: { width: 1024, height: 640 } } as const;
 
-type Kind = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+export type Kind = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
 const EXT: Record<Kind, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
 
 /** Identifies an image by its first bytes, ignoring whatever type the browser claimed. SVG and others return null. */
@@ -232,4 +232,69 @@ export async function drawImage(
   }
   if (!out?.image) throw new ImageGenError("The image service returned nothing. Try a different description.");
   return fromBase64(out.image);
+}
+
+// ---------------------------------------------------------------- image SEO
+
+/** WebP at most 1600 px wide, if the Images binding is set up and the result is smaller. Never throws. */
+export async function optimizeImage(env: Bindings, bytes: Uint8Array, type: Kind): Promise<{ bytes: Uint8Array; type: Kind }> {
+  if (!env.IMAGE_TOOLS || (type !== "image/jpeg" && type !== "image/png")) return { bytes, type };
+  try {
+    const out = await env.IMAGE_TOOLS.input(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream())
+      .transform({ width: 1600, fit: "scale-down" })
+      .output({ format: "image/webp", quality: 82 });
+    const webp = new Uint8Array(await out.response().arrayBuffer());
+    return webp.byteLength > 0 && webp.byteLength < bytes.byteLength ? { bytes: webp, type: "image/webp" as const } : { bytes, type };
+  } catch (err) {
+    console.error("image optimization failed", err);
+    return { bytes, type };
+  }
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Alt text written by Claude from the image itself. */
+export async function describeImage(
+  env: Bindings,
+  bytes: Uint8Array,
+  contentType: string,
+  ctx: { title: string; keyword: string },
+  fetcher: typeof fetch,
+): Promise<{ alt: string; usage: Usage }> {
+  let res: Response;
+  try {
+    res = await fetcher(`${(env.LLM_BASE_URL || "https://api.anthropic.com").replace(/\/$/, "")}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": env.LLM_API_KEY!, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: env.LLM_MODEL || DEFAULT_MODEL,
+        max_tokens: 200,
+        system:
+          "You write alt text for images on websites. Describe what the image shows for someone who can't see it, in one sentence of at most 125 characters. Be specific and plain. Don't start with \"Image of\" or \"Picture of\". Mention the article's topic only if the image actually shows it. Reply with the alt text only.",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image", source: { type: "base64", media_type: contentType, data: toBase64(bytes) } },
+              { type: "text", text: `Article: ${ctx.title || "(untitled)"} (about "${ctx.keyword}"). Write the alt text.` },
+            ],
+          },
+        ],
+      }),
+    });
+  } catch {
+    throw new LlmError("Couldn't reach the AI service. Try again in a moment.");
+  }
+  if (!res.ok) {
+    if (res.status === 429 || res.status === 529) throw new LlmError("The AI service is busy. Try again in a minute.", 503);
+    throw new LlmError(`AI service error (${res.status})`);
+  }
+  const data = (await res.json()) as { content?: Array<{ type: string; text?: string }>; usage?: { input_tokens?: number; output_tokens?: number } };
+  const alt = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("").trim().replace(/^["']|["']$/g, "").slice(0, 160);
+  if (!alt) throw new LlmError("The AI didn't describe the image. Try again.");
+  return { alt, usage: { inputTokens: data.usage?.input_tokens ?? 0, outputTokens: data.usage?.output_tokens ?? 0 } };
 }

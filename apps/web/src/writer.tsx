@@ -3,6 +3,8 @@ import { marked } from "marked";
 import {
   can,
   seoChecks,
+  contentScore,
+  type ContentScore,
   slugify,
   wordCount,
   type AiUsageResponse,
@@ -35,6 +37,48 @@ function UsageNote({ usage }: { usage: AiUsageResponse | null }) {
   if (!usage) return null;
   const left = Math.max(0, usage.limit - usage.used);
   return <span className={left === 0 ? "usage out" : "usage"}>{left} of {usage.limit} AI generations left today</span>;
+}
+
+function ScoreCard({ score }: { score: ContentScore }) {
+  const tone = score.score >= 70 ? "pass" : score.score >= 50 ? "warn" : "fail";
+  return (
+    <section className="card score-card" aria-label="Content score">
+      <div className="score-head">
+        <div className={`score-ring ${tone}`} style={{ ["--p" as string]: score.score }} role="img" aria-label={`Content score ${score.score} out of 100`}>
+          <span>{score.score}</span>
+        </div>
+        <div>
+          <h2>Content score</h2>
+          <p className="fine">{score.grade}. Search basics, readability, how easily AI assistants can quote it, and images.</p>
+        </div>
+      </div>
+      {score.groups.map((g) => {
+        const weak = g.checks.filter((c) => c.status !== "pass").length;
+        return (
+          <details key={g.id} className="score-group" open={g.points < g.max * 0.75}>
+            <summary>
+              <span className="g-label">{g.label}</span>
+              <span className="g-meter" aria-hidden="true"><span style={{ width: `${(g.points / g.max) * 100}%` }} /></span>
+              <span className="g-points">{g.points}/{g.max}</span>
+              {weak > 0 && <span className="sr"> {weak} to fix</span>}
+            </summary>
+            <ul className="checks">
+              {g.checks.map((c) => (
+                <li key={c.id} className={c.status}>
+                  <span className="mark" aria-hidden="true">{c.status === "pass" ? "✓" : c.status === "warn" ? "!" : "✕"}</span>
+                  <span>
+                    <strong>{c.label}</strong>
+                    <span className="sr">{c.status === "pass" ? " (passed)" : c.status === "warn" ? " (warning)" : " (problem)"}</span>
+                    <small>{c.detail}</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        );
+      })}
+    </section>
+  );
 }
 
 const whenLong = new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -419,12 +463,11 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
     }
   };
 
-  const checks = useMemo(() => (post ? seoChecks(post, site.url) : []), [post, site.url]);
+  const score = useMemo(() => (post ? contentScore(post, site.url) : null), [post, site.url]);
   if (error && !post) return <p className="notice" role="alert">{error}</p>;
   if (!post) return <p className="muted">Loading…</p>;
 
   const words = wordCount(post.content);
-  const passed = checks.filter((c) => c.status === "pass").length;
   const outOfAi = usage ? usage.used >= usage.limit : false;
 
   return (
@@ -577,24 +620,7 @@ export function Writer({ ws, site, postId }: { ws: Workspace; site: SiteResponse
               refreshSide();
             }}
           />
-          <section className="card">
-            <div className="row-between">
-              <h2>SEO checks</h2>
-              <span className="score">{passed}/{checks.length}</span>
-            </div>
-            <ul className="checks">
-              {checks.map((c) => (
-                <li key={c.id} className={c.status}>
-                  <span className="mark" aria-hidden="true">{c.status === "pass" ? "✓" : c.status === "warn" ? "!" : "✕"}</span>
-                  <span>
-                    <strong>{c.label}</strong>
-                    <span className="sr">{c.status === "pass" ? " (passed)" : c.status === "warn" ? " (warning)" : " (problem)"}</span>
-                    <small>{c.detail}</small>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
+          {score && <ScoreCard score={score} />}
 
           <section className="card">
             <h2>Categories and tags</h2>

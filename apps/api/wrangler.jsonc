@@ -25,6 +25,8 @@
     "CDN_URL": "https://cdn.famesurge.com"
   },
   "send_email": [{ "name": "EMAIL" }],
+  // Cloudflare Images: converts article images to WebP (5,000 free transformations a month).
+  "images": { "binding": "IMAGE_TOOLS" },
   "d1_databases": [
     // Create with: wrangler d1 create famesurge-prod   then paste the id here.
     { "binding": "DB", "database_name": "famesurge-prod", "database_id": "0940bf77-937c-47ed-9500-7e382eea1063", "migrations_dir": "migrations" }
@@ -84,6 +86,7 @@
         "EMAIL_FROM": "FameSurge staging <no-reply@famesurge.com>"
       },
       "send_email": [{ "name": "EMAIL" }],
+      "images": { "binding": "IMAGE_TOOLS" },
       "d1_databases": [
         { "binding": "DB", "database_name": "famesurge-staging", "database_id": "8216c559-3ac7-4dbd-be19-a22f7b4cb5c1", "migrations_dir": "migrations" }
       ],

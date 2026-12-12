@@ -36,6 +36,8 @@ import type {
   InviteResponse,
   TrendsResponse,
   OnboardingResponse,
+  OpportunitiesResponse,
+  TitleSuggestionsResponse,
 } from "@famesurge/shared";
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? "http://localhost:8787";
@@ -108,6 +110,8 @@ export const api = {
     call<PagePerformance>(`/workspaces/${ws}/sites/${id}/page?url=${encodeURIComponent(url)}&days=${days}`),
   cannibalization: (ws: string, id: string) => call<CannibalizationResponse>(`/workspaces/${ws}/sites/${id}/cannibalization?days=90`),
 
+  opportunities: (ws: string, site: string) => call<OpportunitiesResponse>(`/workspaces/${ws}/sites/${site}/opportunities`),
+  titleSuggestions: (ws: string, site: string, page: string) => call<TitleSuggestionsResponse>(`/workspaces/${ws}/sites/${site}/opportunities/titles`, send("POST", { page })),
   trends: (ws: string, site: string) => call<TrendsResponse>(`/workspaces/${ws}/sites/${site}/trends`),
   runHealthCheck: (ws: string, site: string) => call<SiteResponse>(`/workspaces/${ws}/sites/${site}/health`, send("POST")),
   ideas: (ws: string, site: string) => call<IdeaResponse[]>(`/workspaces/${ws}/sites/${site}/ideas`),
@@ -136,6 +140,7 @@ export const api = {
     fd.set("purpose", purpose);
     return call<ImageResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/upload`, { method: "POST", body: fd });
   },
+  describeImage: (ws: string, site: string, post: string, image: string) => call<ImageResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/${image}/describe`, send("POST")),
   updateImage: (ws: string, site: string, post: string, id: string, alt: string) =>
     call<ImageResponse>(`/workspaces/${ws}/sites/${site}/posts/${post}/images/${id}`, send("PATCH", { alt })),
   deleteImage: (ws: string, site: string, post: string, id: string) =>

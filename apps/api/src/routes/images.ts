@@ -6,9 +6,9 @@ import { MAX_UPLOAD_BYTES, generateImageSchema, htmlToText, updateImageSchema, t
 import type { AppEnv, Bindings, Db } from "../env";
 import { newId } from "../lib/crypto";
 import { body, iso, requirePermission } from "../lib/http";
-import { ImageGenError, drawImage, extFor, fileSlug, imageSize, mediaUrl, sniffType, writeImageBrief } from "../lib/images";
+import { ImageGenError, describeImage, drawImage, extFor, fileSlug, imageSize, mediaUrl, optimizeImage, sniffType, writeImageBrief } from "../lib/images";
 import { LlmError } from "../lib/llm";
-import { recordUsage, releaseImage, reserveImage } from "../lib/usage";
+import { recordUsage, releaseGeneration, releaseImage, reserveGeneration, reserveImage } from "../lib/usage";
 
 type ImageRow = typeof schema.images.$inferSelect;
 
@@ -20,6 +20,8 @@ export const presentImage = (env: Bindings, i: ImageRow): ImageResponse => ({
   source: i.source,
   width: i.width,
   height: i.height,
+  bytes: i.bytes,
+  contentType: i.contentType,
   createdAt: iso(i.createdAt),
 });
 
@@ -62,8 +64,12 @@ async function store(
   c: Context<AppEnv>,
   x: { siteId: string; postId: string; bytes: Uint8Array; filename: string; alt: string; prompt: string; source: "ai" | "upload" },
 ): Promise<ImageRow> {
-  const type = sniffType(x.bytes);
-  if (!type) throw new HTTPException(400, { message: "That file isn't a JPEG, PNG, WebP or GIF image." });
+  const sniffed = sniffType(x.bytes);
+  if (!sniffed) throw new HTTPException(400, { message: "That file isn't a JPEG, PNG, WebP or GIF image." });
+  // Smaller, modern files load faster: WebP, at most 1600 px wide, when the Images binding is set up.
+  const optimized = await optimizeImage(c.env, x.bytes, sniffed);
+  x = { ...x, bytes: optimized.bytes };
+  const type = optimized.type;
   const id = newId();
   const key = `${c.get("workspaceId")}/${x.siteId}/${id.slice(0, 8)}-${fileSlug(x.filename)}.${extFor(type)}`;
   await c.env.IMAGES.put(key, x.bytes, { httpMetadata: { contentType: type, cacheControl: "public, max-age=31536000, immutable" } });
@@ -159,6 +165,28 @@ imageRoutes.patch("/:imageId", async (c) => {
   if (!img) throw new HTTPException(404, { message: "Image not found" });
   await db.update(schema.images).set({ alt: input.alt }).where(eq(schema.images.id, img.id));
   return c.json(presentImage(c.env, { ...img, alt: input.alt }));
+});
+
+/** Writes alt text by looking at the image itself. Uses one AI generation. */
+imageRoutes.post("/:imageId/describe", async (c) => {
+  requirePermission(c, "posts.write");
+  const { db, site, post } = await context(c);
+  if (!c.env.LLM_API_KEY) throw new HTTPException(503, { message: "AI writing isn't set up yet: an admin needs to add LLM_API_KEY." });
+  const img = await loadImage(db, c.get("workspaceId"), site.id, c.req.param("imageId"));
+  if (!img) throw new HTTPException(404, { message: "Image not found" });
+  const obj = await c.env.IMAGES.get(img.key);
+  if (!obj) throw new HTTPException(404, { message: "The image file is missing." });
+  await reserveGeneration(db, c.get("workspaceId"));
+  try {
+    const r = await describeImage(c.env, new Uint8Array(await obj.arrayBuffer()), img.contentType, { title: post.title, keyword: post.brief.keyword }, c.get("fetcher"));
+    await recordUsage(db, c.get("workspaceId"), r.usage);
+    await db.update(schema.images).set({ alt: r.alt }).where(eq(schema.images.id, img.id));
+    return c.json(presentImage(c.env, { ...img, alt: r.alt }));
+  } catch (err) {
+    await releaseGeneration(db, c.get("workspaceId"));
+    if (err instanceof LlmError) throw new HTTPException(err.status as 502 | 503, { message: err.message });
+    throw err;
+  }
 });
 
 imageRoutes.delete("/:imageId", async (c) => {

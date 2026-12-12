@@ -37,6 +37,8 @@ export interface Bindings {
   GEMINI_BASE_URL?: string;
   /** Public base URL for images; defaults to API_URL + "/media". */
   CDN_URL?: string;
+  /** Cloudflare Images binding: converts uploads and generated images to WebP. Optional. */
+  IMAGE_TOOLS?: ImagesBinding;
   /** Cloudflare Email Service binding for sign-in links, invites and alerts. */
   EMAIL?: EmailSender;
   /** Sender, e.g. "FameSurge <no-reply@mail.famesurge.com>". */

@@ -47,7 +47,12 @@ export function fakeBucket() {
     get: async (key: string) => {
       const o = objects.get(key);
       if (!o) return null;
-      return { body: new Blob([o.bytes as Uint8Array<ArrayBuffer>]).stream(), httpMetadata: { contentType: o.contentType }, httpEtag: '"etag"' };
+      return {
+        body: new Blob([o.bytes as Uint8Array<ArrayBuffer>]).stream(),
+        arrayBuffer: async () => o.bytes.slice().buffer,
+        httpMetadata: { contentType: o.contentType },
+        httpEtag: '"etag"',
+      };
     },
     delete: async (keys: string | string[]) => {
       for (const k of Array.isArray(keys) ? keys : [keys]) objects.delete(k);
@@ -112,4 +117,36 @@ export function setup(fetcher?: typeof fetch) {
     return { id, cookie: `fs_session=${token}` };
   };
   return { db, app, request, signIn, sent, env: testEnv, objects, deliveries: deliveries.sent, mail: email.mail };
+}
+
+/**
+ * A fake web for Phase 2 tests: Claude's streaming API answers `claude(prompt)`, and any other URL is looked up in `pages`.
+ */
+export function fakeServices(opts: { claude?: (prompt: string, system: string) => string; pages?: Record<string, { status?: number; body?: string; headers?: Record<string, string> } | ((init?: RequestInit) => Response | Promise<Response>)> } = {}) {
+  const calls: Array<{ url: string; method: string; body: string; headers: Headers }> = [];
+  const prompts: Array<{ system: string; prompt: string }> = [];
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    calls.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "", headers: new Headers(init?.headers) });
+    if (url.startsWith("https://api.anthropic.com")) {
+      const b = JSON.parse(String(init?.body)) as { system: string; stream?: boolean; messages: Array<{ content: string | Array<{ type: string; text?: string }> }> };
+      const c0 = b.messages[0]!.content;
+      const promptText = typeof c0 === "string" ? c0 : c0.map((x) => (x.type === "text" ? x.text : `[${x.type}]`)).join("\n");
+      prompts.push({ system: b.system, prompt: promptText });
+      const text = opts.claude ? opts.claude(promptText, b.system) : "ok";
+      if (!b.stream) return Response.json({ content: [{ type: "text", text }], usage: { input_tokens: 100, output_tokens: 20 } });
+      const events = [
+        { type: "message_start", message: { usage: { input_tokens: 100, output_tokens: 1 } } },
+        ...(text.match(/[\s\S]{1,50}/g) ?? []).map((t) => ({ type: "content_block_delta", delta: { type: "text_delta", text: t } })),
+        { type: "message_delta", usage: { output_tokens: 200 } },
+      ];
+      return new Response(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+    }
+    const key = Object.keys(opts.pages ?? {}).find((k) => (k.endsWith("*") ? url.startsWith(k.slice(0, -1)) : url === k));
+    const page = key ? opts.pages![key] : undefined;
+    if (!page) return new Response("not found", { status: 404 });
+    if (typeof page === "function") return page(init);
+    return new Response(page.body ?? "", { status: page.status ?? 200, headers: page.headers });
+  }) as typeof fetch;
+  return { fetcher, calls, prompts };
 }

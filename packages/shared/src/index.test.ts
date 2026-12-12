@@ -79,3 +79,48 @@ describe("seo checks", () => {
     expect(wordCount("<p>One two</p><h2>Three</h2><ul><li>four</li></ul>")).toBe(4);
   });
 });
+
+import { contentScore } from "./index";
+
+describe("contentScore", () => {
+  const brief = { keyword: "repot a snake plant", wordCount: 300 };
+  const good = {
+    title: "How to Repot a Snake Plant in 5 Easy Steps",
+    slug: "repot-snake-plant",
+    metaDescription: "Learn how to repot a snake plant: the right time of year, pot size, soil mix and aftercare, so the roots stay healthy and the plant keeps growing.",
+    brief,
+    featuredImage: { alt: "Snake plant being lifted from a pot" },
+    content: `<p>To repot a snake plant, water it 2 days before, ease it out of the pot, and move it into a pot 5 cm wider with fast-draining cactus soil. Then wait about 7 days before watering again so the roots can settle.</p>
+<h2>When should you repot a snake plant?</h2><p>A snake plant needs a new pot every 2 to 3 years, or when roots push out of the drainage holes.</p>
+<h2>What soil does a snake plant need?</h2><p>A snake plant grows best in a gritty mix: 2 parts cactus soil to 1 part perlite.</p>
+<ul><li>Cactus soil</li><li>Perlite</li></ul>
+<h2>Steps to repot a snake plant</h2><ol><li>Water lightly.</li><li>Lift the plant out.</li><li>Loosen the roots.</li></ol>
+<p>Read our <a href="https://greenthumb.ng/water">watering guide</a> and <a href="/soil">soil guide</a>.</p>`,
+  };
+
+  it("scores a well-structured, quotable article highly", () => {
+    const r = contentScore(good, "https://greenthumb.ng");
+    expect(r.groups.map((g) => g.id)).toEqual(["search", "readability", "citability", "media"]);
+    expect(r.groups.reduce((n, g) => n + g.max, 0)).toBe(100);
+    const cite = r.groups.find((g) => g.id === "citability")!;
+    expect(Object.fromEntries(cite.checks.map((c) => [c.id, c.status]))).toEqual({ "direct-answer": "pass", questions: "pass", "self-contained": "pass", structure: "pass", specifics: "pass" });
+    expect(r.score).toBeGreaterThanOrEqual(80);
+  });
+
+  it("flags walls of text, vague openings and dependent sections", () => {
+    const long = `${"This sentence keeps going and going with many words that never seem to end because it describes everything at once without a pause ".repeat(2)}.`;
+    const r = contentScore({ ...good, featuredImage: null, content: `<p>${long}</p><h2>Care</h2><p>It needs light.</p><h2>Soil</h2><p>This matters too.</p>` }, "https://greenthumb.ng");
+    const cite = Object.fromEntries(r.groups.find((g) => g.id === "citability")!.checks.map((c) => [c.id, c.status]));
+    expect(cite["self-contained"]).toBe("fail");
+    expect(cite.structure).toBe("fail");
+    expect(cite.questions).toBe("fail");
+    expect(r.score).toBeLessThan(70);
+    expect(r.groups.find((g) => g.id === "citability")!.points).toBeLessThan(10);
+  });
+
+  it("treats an empty article as a fail, not a crash", () => {
+    const r = contentScore({ ...good, title: "", metaDescription: "", content: "" }, "https://greenthumb.ng");
+    expect(r.score).toBeLessThan(35);
+    expect(r.grade).toBe("Needs work");
+  });
+});

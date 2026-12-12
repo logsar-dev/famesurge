@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { and, asc, between, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, between, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { schema } from "@famesurge/db";
 import {
   createSiteSchema,
@@ -21,7 +21,11 @@ import { parseDays } from "./performance";
 import { postRoutes } from "./posts";
 import { deleteImageObjects } from "./images";
 import { publishingRoutes } from "./publishing";
-import type { IdeaResponse, TrendRow, TrendsResponse } from "@famesurge/shared";
+import { titleSuggestionsSchema, type IdeaResponse, type TitleSuggestion, type TitleSuggestionsResponse, type TrendRow, type TrendsResponse } from "@famesurge/shared";
+import { findOpportunities, topQueriesForPage } from "../lib/opportunities";
+import { generateText, LlmError } from "../lib/llm";
+import { recordUsage, releaseGeneration, reserveGeneration } from "../lib/usage";
+import { get as fetchPage } from "../lib/health";
 import { audit } from "../lib/audit";
 import { runHealthCheck } from "../lib/health";
 
@@ -328,6 +332,87 @@ siteRoutes.get("/:siteId/trends", async (c) => {
     for (const x of [...newQueries, ...rising]) x.page = top.get(x.query)?.page ?? null;
   }
   const res: TrendsResponse = { start: cur.start, end: cur.end, newQueries, rising };
+  return c.json(res);
+});
+
+// --- Opportunities ------------------------------------------------------------
+
+siteRoutes.get("/:siteId/opportunities", async (c) => {
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  return c.json(await findOpportunities(db, site));
+});
+
+const decode = (s: string) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/\s+/g, " ").trim();
+
+/** Three title and meta description ideas for a page that's on page one but rarely clicked. Uses one AI generation. */
+siteRoutes.post("/:siteId/opportunities/titles", async (c) => {
+  requirePermission(c, "posts.write");
+  const db = c.get("db");
+  const site = await loadSite(db, c.get("workspaceId"), c.req.param("siteId"));
+  const { page } = await body(c, titleSuggestionsSchema);
+  const host = (u: string) => new URL(u).hostname.replace(/^www\./, "");
+  if (host(page) !== host(site.url)) throw new HTTPException(400, { message: "That page isn't on this site." });
+  if (!c.env.LLM_API_KEY) throw new HTTPException(503, { message: "AI writing isn't set up yet: an admin needs to add LLM_API_KEY." });
+  const queries = await topQueriesForPage(db, site.id, page);
+  if (!queries.length) throw new HTTPException(404, { message: "No Search Console data for that page yet." });
+
+  // The page's current title and description: from FameSurge if it's our article, else from the live page.
+  const norm = (u: string) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, "").toLowerCase();
+  const own = (await db.select().from(schema.posts).where(and(eq(schema.posts.siteId, site.id), isNotNull(schema.posts.liveUrl)))).find((p) => norm(p.liveUrl!) === norm(page));
+  let current: { title: string | null; metaDescription: string | null } = { title: own?.title ?? null, metaDescription: own?.metaDescription ?? null };
+  if (!own) {
+    const res = await fetchPage(c.get("fetcher"), page);
+    const head = res.text.slice(0, 200_000);
+    current = {
+      title: /<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1] ? decode(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)![1]!) : null,
+      metaDescription: /<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i.exec(head)?.[1] ? decode(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i.exec(head)![1]!) : null,
+    };
+  }
+
+  await reserveGeneration(db, c.get("workspaceId"));
+  let text: string;
+  try {
+    const r = await generateText(
+      {
+        apiKey: c.env.LLM_API_KEY,
+        model: c.env.LLM_MODEL,
+        baseUrl: c.env.LLM_BASE_URL,
+        maxTokens: 900,
+        system: `You write search result titles and meta descriptions that earn clicks honestly. Site: ${site.name} (${site.url})${site.niche ? `, about ${site.niche}` : ""}. Never promise what the page may not deliver, never invent numbers, and avoid clickbait.`,
+        prompt: `This page shows on Google's first page but few searchers click it.
+
+Page: ${page}
+Current title: ${current.title ?? "(unknown)"}
+Current meta description: ${current.metaDescription ?? "(unknown)"}
+Searches it shows for, most first: ${queries.map((q) => `"${q}"`).join(", ")}
+
+Write 3 alternatives. Each title 30 to 60 characters and containing the main search or a close variant; each meta description 120 to 155 characters. Make them clearly different from each other (for example: a direct answer, a benefit, a specific angle).
+
+Reply with JSON only, in this shape:
+[{"title": "...", "metaDescription": "...", "why": "one short sentence on what this version does better"}]`,
+      },
+      c.get("fetcher"),
+    );
+    await recordUsage(db, c.get("workspaceId"), r.usage);
+    text = r.text;
+  } catch (err) {
+    await releaseGeneration(db, c.get("workspaceId"));
+    if (err instanceof LlmError) throw new HTTPException(err.status as 502 | 503, { message: err.message });
+    throw err;
+  }
+  let suggestions: TitleSuggestion[] = [];
+  try {
+    const raw = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as Array<Partial<TitleSuggestion>>;
+    suggestions = raw
+      .filter((s) => typeof s.title === "string" && typeof s.metaDescription === "string")
+      .map((s) => ({ title: s.title!.trim(), metaDescription: s.metaDescription!.trim(), why: (s.why ?? "").trim() }))
+      .slice(0, 3);
+  } catch {
+    /* handled below */
+  }
+  if (!suggestions.length) throw new HTTPException(502, { message: "The AI reply couldn't be read. Try again." });
+  const res: TitleSuggestionsResponse = { current, queries, suggestions };
   return c.json(res);
 });
 
