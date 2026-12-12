@@ -38,6 +38,8 @@ import type {
   OnboardingResponse,
   OpportunitiesResponse,
   TitleSuggestionsResponse,
+  AutopilotResponse,
+  AutopilotSettings,
 } from "@famesurge/shared";
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? "http://localhost:8787";
@@ -110,6 +112,14 @@ export const api = {
     call<PagePerformance>(`/workspaces/${ws}/sites/${id}/page?url=${encodeURIComponent(url)}&days=${days}`),
   cannibalization: (ws: string, id: string) => call<CannibalizationResponse>(`/workspaces/${ws}/sites/${id}/cannibalization?days=90`),
 
+  autopilot: (ws: string, site: string) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot`),
+  saveAutopilot: (ws: string, site: string, s: AutopilotSettings) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot`, send("PUT", s)),
+  runAutopilot: (ws: string, site: string) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot/run`, send("POST")),
+  addTopics: (ws: string, site: string, topics: Array<{ keyword: string; notes?: string }>) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot/topics`, send("POST", { topics })),
+  orderTopics: (ws: string, site: string, ids: string[]) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot/topics/order`, send("POST", { ids })),
+  deleteTopic: (ws: string, site: string, id: string) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot/topics/${id}`, send("DELETE")),
+  retryTopic: (ws: string, site: string, id: string) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot/topics/${id}/retry`, send("POST")),
+  approveTopic: (ws: string, site: string, id: string) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot/topics/${id}/approve`, send("POST")),
   opportunities: (ws: string, site: string) => call<OpportunitiesResponse>(`/workspaces/${ws}/sites/${site}/opportunities`),
   titleSuggestions: (ws: string, site: string, page: string) => call<TitleSuggestionsResponse>(`/workspaces/${ws}/sites/${site}/opportunities/titles`, send("POST", { page })),
   trends: (ws: string, site: string) => call<TrendsResponse>(`/workspaces/${ws}/sites/${site}/trends`),

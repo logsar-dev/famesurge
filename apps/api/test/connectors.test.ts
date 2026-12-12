@@ -10,7 +10,7 @@ const json = (d: unknown) => JSON.stringify(d);
 const GHOST_KEY = `${"a".repeat(24)}:${"0123456789abcdef".repeat(4)}`;
 const WF_COLLECTION = "6512f0a1b2c3d4e5f6a7b8c9";
 
-async function world(pages: Parameters<typeof fakeServices>[0]["pages"]) {
+async function world(pages: NonNullable<Parameters<typeof fakeServices>[0]>["pages"]) {
   const services = fakeServices({ pages });
   const t = setup(services.fetcher);
   const owner = await t.signIn("owner@x.com");

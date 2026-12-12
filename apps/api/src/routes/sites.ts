@@ -21,6 +21,7 @@ import { parseDays } from "./performance";
 import { postRoutes } from "./posts";
 import { deleteImageObjects } from "./images";
 import { publishingRoutes } from "./publishing";
+import { autopilotRoutes } from "./autopilot";
 import { titleSuggestionsSchema, type IdeaResponse, type TitleSuggestion, type TitleSuggestionsResponse, type TrendRow, type TrendsResponse } from "@famesurge/shared";
 import { findOpportunities, topQueriesForPage } from "../lib/opportunities";
 import { generateText, LlmError } from "../lib/llm";
@@ -472,3 +473,4 @@ siteRoutes.get("/:siteId/ideas", async (c) => {
 
 siteRoutes.route("/:siteId/posts", postRoutes);
 siteRoutes.route("/:siteId/publishing", publishingRoutes);
+siteRoutes.route("/:siteId/autopilot", autopilotRoutes);

@@ -64,6 +64,9 @@ export interface SyncMessage {
   siteId: string;
   date: string; // YYYY-MM-DD
   health?: true;
+  /** Write the Autopilot article for this slot. */
+  autopilot?: true;
+  slotAt?: number;
 }
 
 /** Works with D1 in production and better-sqlite3 in tests. */

@@ -6,7 +6,7 @@ import { MAX_UPLOAD_BYTES, generateImageSchema, htmlToText, updateImageSchema, t
 import type { AppEnv, Bindings, Db } from "../env";
 import { newId } from "../lib/crypto";
 import { body, iso, requirePermission } from "../lib/http";
-import { ImageGenError, describeImage, drawImage, extFor, fileSlug, imageSize, mediaUrl, optimizeImage, sniffType, writeImageBrief } from "../lib/images";
+import { ImageGenError, ImageTypeError, describeImage, drawImage, fileSlug, mediaUrl, saveImage, writeImageBrief } from "../lib/images";
 import { LlmError } from "../lib/llm";
 import { recordUsage, releaseGeneration, releaseImage, reserveGeneration, reserveImage } from "../lib/usage";
 
@@ -64,34 +64,12 @@ async function store(
   c: Context<AppEnv>,
   x: { siteId: string; postId: string; bytes: Uint8Array; filename: string; alt: string; prompt: string; source: "ai" | "upload" },
 ): Promise<ImageRow> {
-  const sniffed = sniffType(x.bytes);
-  if (!sniffed) throw new HTTPException(400, { message: "That file isn't a JPEG, PNG, WebP or GIF image." });
-  // Smaller, modern files load faster: WebP, at most 1600 px wide, when the Images binding is set up.
-  const optimized = await optimizeImage(c.env, x.bytes, sniffed);
-  x = { ...x, bytes: optimized.bytes };
-  const type = optimized.type;
-  const id = newId();
-  const key = `${c.get("workspaceId")}/${x.siteId}/${id.slice(0, 8)}-${fileSlug(x.filename)}.${extFor(type)}`;
-  await c.env.IMAGES.put(key, x.bytes, { httpMetadata: { contentType: type, cacheControl: "public, max-age=31536000, immutable" } });
-  const size = imageSize(x.bytes, type);
-  const row: ImageRow = {
-    id,
-    workspaceId: c.get("workspaceId"),
-    siteId: x.siteId,
-    postId: x.postId,
-    key,
-    contentType: type,
-    bytes: x.bytes.byteLength,
-    width: size?.width ?? null,
-    height: size?.height ?? null,
-    alt: x.alt,
-    prompt: x.prompt,
-    source: x.source,
-    createdBy: c.get("user").id,
-    createdAt: Date.now(),
-  };
-  await c.get("db").insert(schema.images).values(row);
-  return row;
+  try {
+    return await saveImage(c.env, c.get("db"), { ...x, workspaceId: c.get("workspaceId"), createdBy: c.get("user").id });
+  } catch (err) {
+    if (err instanceof ImageTypeError) throw new HTTPException(400, { message: err.message });
+    throw err;
+  }
 }
 
 imageRoutes.get("/", async (c) => {

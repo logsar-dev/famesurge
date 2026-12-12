@@ -1,4 +1,6 @@
-import type { Bindings } from "../env";
+import { schema } from "@famesurge/db";
+import type { Bindings, Db } from "../env";
+import { newId } from "./crypto";
 import { DEFAULT_MODEL, LlmError, streamText, type Usage } from "./llm";
 
 /** FLUX.2 [klein] 9B: wide images, about 1.5 cents each. FLUX.1 [schnell] is cheaper but square only. */
@@ -297,4 +299,39 @@ export async function describeImage(
   const alt = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("").trim().replace(/^["']|["']$/g, "").slice(0, 160);
   if (!alt) throw new LlmError("The AI didn't describe the image. Try again.");
   return { alt, usage: { inputTokens: data.usage?.input_tokens ?? 0, outputTokens: data.usage?.output_tokens ?? 0 } };
+}
+
+export class ImageTypeError extends Error {}
+
+/** Optimizes, stores in R2 and records an image. Used by uploads, generation and Autopilot. */
+export async function saveImage(
+  env: Bindings,
+  db: Db,
+  x: { workspaceId: string; siteId: string; postId: string; bytes: Uint8Array; filename: string; alt: string; prompt: string; source: "ai" | "upload"; createdBy: string | null },
+) {
+  const sniffed = sniffType(x.bytes);
+  if (!sniffed) throw new ImageTypeError("That file isn't a JPEG, PNG, WebP or GIF image.");
+  const optimized = await optimizeImage(env, x.bytes, sniffed);
+  const id = newId();
+  const key = `${x.workspaceId}/${x.siteId}/${id.slice(0, 8)}-${fileSlug(x.filename)}.${extFor(optimized.type)}`;
+  await env.IMAGES.put(key, optimized.bytes, { httpMetadata: { contentType: optimized.type, cacheControl: "public, max-age=31536000, immutable" } });
+  const size = imageSize(optimized.bytes, optimized.type);
+  const row: typeof schema.images.$inferSelect = {
+    id,
+    workspaceId: x.workspaceId,
+    siteId: x.siteId,
+    postId: x.postId,
+    key,
+    contentType: optimized.type,
+    bytes: optimized.bytes.byteLength,
+    width: size?.width ?? null,
+    height: size?.height ?? null,
+    alt: x.alt,
+    prompt: x.prompt,
+    source: x.source,
+    createdBy: x.createdBy,
+    createdAt: Date.now(),
+  };
+  await db.insert(schema.images).values(row);
+  return row;
 }

@@ -6,6 +6,7 @@ import { scheduleDailySync, syncDay } from "./lib/sync";
 import { processDelivery, type DeliveryMessage } from "./lib/publish";
 import { SCHEDULER_CRON, runScheduled } from "./lib/golive";
 import { runHealthCheck } from "./lib/health";
+import { queueDueAutopilot, writeForSlot } from "./lib/autopilot";
 
 const app = createApp();
 const dbFor = (env: Bindings) => drizzle(env.DB, { schema }) as unknown as Db;
@@ -18,6 +19,7 @@ export default {
     const db = dbFor(env);
     if (event.cron === SCHEDULER_CRON) {
       ctx.waitUntil(runScheduled(env, db).then((r) => r.published + r.failed > 0 && console.log(`scheduled: ${r.published} published, ${r.failed} failed`)));
+      ctx.waitUntil(queueDueAutopilot(env, db).then((n) => n > 0 && console.log(`autopilot: queued ${n}`)));
       return;
     }
     ctx.waitUntil(
@@ -46,6 +48,11 @@ export default {
     const tokenCache = new Map<string, string>();
     for (const msg of batch.messages) {
       const body = msg.body as SyncMessage;
+      if (body.autopilot && body.slotAt) {
+        await writeForSlot(env, db, body.siteId, body.slotAt).catch((err) => console.error("autopilot failed", body.siteId, err));
+        msg.ack();
+        continue;
+      }
       if (body.health) {
         await runHealthCheck(env, db, body.siteId).catch((err) => console.error("health check failed", body.siteId, err));
         msg.ack();

@@ -124,6 +124,42 @@ export interface TitleSuggestionsResponse {
 }
 export const titleSuggestionsSchema = z.object({ page: z.string().url().max(2000) });
 
+// ---------------------------------------------------------------- Autopilot
+
+export const autopilotSettingsSchema = z.object({
+  enabled: z.boolean(),
+  mode: z.enum(["review", "auto"]),
+  days: z.array(z.number().int().min(0).max(6)).min(1, "Pick at least one day").max(7),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM"),
+  timezone: z.string().min(1).max(64),
+  wordCount: z.coerce.number().int().min(600).max(3000),
+  images: z.boolean(),
+  autoTopics: z.boolean(),
+});
+export type AutopilotSettings = z.infer<typeof autopilotSettingsSchema>;
+export interface AutopilotTopic {
+  id: string;
+  keyword: string;
+  notes: string;
+  source: "manual" | "opportunity";
+  status: "queued" | "writing" | "written" | "failed";
+  postId: string | null;
+  slotAt: string | null;
+  error: string | null;
+}
+export interface AutopilotResponse {
+  settings: AutopilotSettings;
+  nextSlotAt: string | null;
+  nextWriteAt: string | null;
+  lastError: string | null;
+  queue: AutopilotTopic[];
+  /** Recently written, newest first. */
+  history: AutopilotTopic[];
+}
+export const addTopicsSchema = z.object({
+  topics: z.array(z.object({ keyword: z.string().trim().min(2, "Enter a search to write about").max(120), notes: z.string().trim().max(1000).optional() })).min(1).max(50),
+});
+
 export interface OnboardingResponse {
   site: boolean;
   searchConsole: boolean;

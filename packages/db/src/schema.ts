@@ -418,3 +418,47 @@ export const auditLog = sqliteTable(
   },
   (t) => ({ workspaceIdx: index("audit_log_workspace_idx").on(t.workspaceId, t.createdAt) }),
 );
+
+/** Autopilot: a weekly posting plan for one site. */
+export const autopilot = sqliteTable("autopilot", {
+  siteId: text("site_id").primaryKey().references(() => sites.id, { onDelete: "cascade" }),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  /** review: drafts wait for someone to approve; auto: drafts are scheduled for their slot. */
+  mode: text("mode", { enum: ["review", "auto"] }).notNull().default("review"),
+  /** Weekdays to publish on, 0 = Sunday. */
+  days: text("days", { mode: "json" }).$type<number[]>().notNull().default(sql`'[2,4]'`),
+  /** Local time of day, "HH:MM". */
+  time: text("time").notNull().default("09:00"),
+  timezone: text("timezone").notNull().default("UTC"),
+  wordCount: integer("word_count").notNull().default(1200),
+  /** Generate a featured image for each article. */
+  images: integer("images", { mode: "boolean" }).notNull().default(true),
+  /** When the queue is empty, take topics from Opportunities. */
+  autoTopics: integer("auto_topics", { mode: "boolean" }).notNull().default(true),
+  /** When the next article should be written (ahead of its slot). */
+  nextWriteAt: integer("next_write_at"),
+  nextSlotAt: integer("next_slot_at"),
+  lastError: text("last_error"),
+  updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+/** Topics waiting for Autopilot, in order. */
+export const autopilotTopics = sqliteTable(
+  "autopilot_topics",
+  {
+    id: text("id").primaryKey(),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    keyword: text("keyword").notNull(),
+    notes: text("notes").notNull().default(""),
+    source: text("source", { enum: ["manual", "opportunity"] }).notNull().default("manual"),
+    status: text("status", { enum: ["queued", "writing", "written", "failed"] }).notNull().default("queued"),
+    position: integer("position").notNull(),
+    postId: text("post_id").references(() => posts.id, { onDelete: "set null" }),
+    slotAt: integer("slot_at"),
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => ({ siteIdx: index("autopilot_topics_site_idx").on(t.siteId, t.status, t.position) }),
+);

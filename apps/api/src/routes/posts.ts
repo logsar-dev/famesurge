@@ -19,7 +19,8 @@ import { newId } from "../lib/crypto";
 import { body, iso, requirePermission } from "../lib/http";
 import { LlmError, streamText, type Usage } from "../lib/llm";
 import { markdownToHtml } from "../lib/markdown";
-import { draftPrompt, outlinePrompt, parseDraft, type LinkCandidate, type SiteContext } from "../lib/prompts";
+import { draftPrompt, outlinePrompt, parseDraft } from "../lib/prompts";
+import { linkCandidates, siteContext } from "../lib/writing";
 import { newestDate, rangeEnding } from "../lib/performance";
 import { recordUsage, releaseGeneration, reserveGeneration } from "../lib/usage";
 import { deleteImageObjects, imageRoutes, loadImage, presentImage } from "./images";
@@ -278,39 +279,6 @@ postRoutes.post("/:postId/versions/:versionId/restore", async (c) => {
 });
 
 // --- AI: outline and draft, streamed as one JSON object per line ------------
-
-function siteContext(site: typeof schema.sites.$inferSelect): SiteContext {
-  return { name: site.name, url: site.url, niche: site.niche, voice: site.voiceProfile ?? null };
-}
-
-/** The site's own pages that get the most search impressions, with the search each is best known for. */
-async function linkCandidates(db: Db, siteId: string, excludeSlug: string): Promise<LinkCandidate[]> {
-  const end = await newestDate(db, [siteId]);
-  if (!end) return [];
-  const r = rangeEnding(end, 90);
-  const R = schema.gscRows;
-  const pages = await db
-    .select({ page: R.page, impressions: sql<number>`sum(${R.impressions})` })
-    .from(R)
-    .where(and(eq(R.siteId, siteId), between(R.date, r.start, r.end)))
-    .groupBy(R.page)
-    .orderBy(desc(sql`sum(${R.impressions})`))
-    .limit(25);
-  if (pages.length === 0) return [];
-  const tops = await db
-    .select({ page: R.page, query: R.query, impressions: sql<number>`sum(${R.impressions})` })
-    .from(R)
-    .where(and(eq(R.siteId, siteId), between(R.date, r.start, r.end), inArray(R.page, pages.map((p) => p.page))))
-    .groupBy(R.page, R.query);
-  const best = new Map<string, { query: string; impressions: number }>();
-  for (const t of tops) {
-    const cur = best.get(t.page);
-    if (!cur || Number(t.impressions) > cur.impressions) best.set(t.page, { query: t.query, impressions: Number(t.impressions) });
-  }
-  return pages
-    .filter((p) => !excludeSlug || !p.page.replace(/\/$/, "").endsWith(`/${excludeSlug}`))
-    .map((p) => ({ url: p.page, topic: best.get(p.page)?.query ?? "" }));
-}
 
 function streamResponse(c: Context<AppEnv>, work: (send: (ev: StreamEvent) => Promise<void>) => Promise<void>): Response {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
