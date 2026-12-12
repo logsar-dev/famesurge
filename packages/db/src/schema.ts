@@ -303,16 +303,32 @@ export const destinations = sqliteTable(
     id: text("id").primaryKey(),
     workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
     siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["webhook", "wordpress"] }).notNull(),
+    kind: text("kind", { enum: ["webhook", "wordpress", "ghost", "webflow", "github"] }).notNull(),
     url: text("url").notNull(),
-    /** WordPress username; empty for webhooks. */
+    /** WordPress username; empty for other kinds. */
     username: text("username").notNull().default(""),
+    /** Settings for Webflow (collection and field names) and GitHub (repo, branch, path); empty otherwise. */
+    config: text("config", { mode: "json" }).$type<DestinationConfig>().notNull().default(sql`'{}'`),
     secretCiphertext: text("secret_ciphertext").notNull(),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     createdAt: createdAt(),
   },
   (t) => ({ siteIdx: index("destinations_site_idx").on(t.siteId) }),
 );
+
+export interface DestinationConfig {
+  /** Webflow */
+  collectionId?: string;
+  bodyField?: string;
+  summaryField?: string;
+  imageField?: string;
+  /** GitHub */
+  repo?: string;
+  branch?: string;
+  path?: string;
+  /** Where articles end up, e.g. https://example.com/blog/{slug}; for Webflow and GitHub, which don't report it. */
+  urlPattern?: string;
+}
 
 /** One attempt-tracked send of one event to one destination. Retries reuse the row and the event ID. */
 export const deliveries = sqliteTable(

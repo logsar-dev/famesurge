@@ -638,8 +638,45 @@ const httpsUrl = z
   .url("Enter the full address, starting with https://")
   .refine((u) => u.startsWith("https://"), "Use an https:// address");
 
+const urlPattern = z
+  .string()
+  .trim()
+  .max(300)
+  .refine((u) => u === "" || (/^https:\/\//.test(u) && u.includes("{slug}")), "Use an https:// address with {slug} where the article's slug goes")
+  .optional();
+
 export const createDestinationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("webhook"), url: httpsUrl }),
+  z.object({
+    kind: z.literal("ghost"),
+    url: httpsUrl,
+    adminApiKey: z
+      .string()
+      .trim()
+      .regex(/^[a-f0-9]{24}:[a-f0-9]{64}$/, "Paste the Admin API key from Ghost: Settings → Integrations → Add custom integration"),
+  }),
+  z.object({
+    kind: z.literal("webflow"),
+    collectionId: z.string().trim().regex(/^[a-f0-9]{24}$/, "Paste the collection ID from the collection's settings in Webflow"),
+    apiToken: z.string().trim().min(20, "Paste a Webflow site API token with CMS read and write access").max(300),
+    bodyField: z.string().trim().max(80).optional(),
+    summaryField: z.string().trim().max(80).optional(),
+    imageField: z.string().trim().max(80).optional(),
+    urlPattern,
+  }),
+  z.object({
+    kind: z.literal("github"),
+    repo: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/, "Enter the repository as owner/name"),
+    branch: z.string().trim().max(100).optional(),
+    path: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((p) => p === "" || (p.includes("{slug}") && !p.startsWith("/") && !p.includes("..")), "Include {slug}, e.g. content/posts/{slug}.md")
+      .optional(),
+    token: z.string().trim().min(20, "Paste a fine-grained GitHub token with Contents: Read and write").max(300),
+    urlPattern,
+  }),
   z.object({
     kind: z.literal("wordpress"),
     url: httpsUrl,
@@ -653,9 +690,12 @@ export const createDestinationSchema = z.discriminatedUnion("kind", [
 ]);
 export type CreateDestinationInput = z.infer<typeof createDestinationSchema>;
 
+export type DestinationKind = "webhook" | "wordpress" | "ghost" | "webflow" | "github";
 export interface DestinationResponse {
   id: string;
-  kind: "webhook" | "wordpress";
+  kind: DestinationKind;
+  /** A short description of where it goes, e.g. "owner/repo · main · content/posts/{slug}.md". */
+  detail: string;
   url: string;
   username: string;
   active: boolean;

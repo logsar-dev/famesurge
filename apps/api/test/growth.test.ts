@@ -99,7 +99,7 @@ describe("image SEO", () => {
         input: () => ({
           transform: (t: unknown) => {
             calls.push(t);
-            return { output: (o: unknown) => (calls.push(o), Promise.resolve({ response: () => new Response(out) })) };
+            return { output: (o: unknown) => (calls.push(o), Promise.resolve({ response: () => new Response(out as Uint8Array<ArrayBuffer>) })) };
           },
         }),
       }) as unknown as ImagesBinding;
@@ -118,7 +118,7 @@ describe("image SEO", () => {
     const t = await growthWorld(services);
     const post = (await (await t.request(`${t.base}/posts`, { method: "POST", cookie: t.owner.cookie, body: json({ brief: { keyword: "snake plant" } }) })).json()) as PostResponse;
     const form = new FormData();
-    form.set("file", new File([PNG], "plant.png", { type: "image/png" }));
+    form.set("file", new File([PNG as Uint8Array<ArrayBuffer>], "plant.png", { type: "image/png" }));
     const up = await t.request(`${t.base}/posts/${post.id}/images/upload`, { method: "POST", cookie: t.owner.cookie, body: form });
     expect(up.status).toBe(201);
     const img = (await up.json()) as { id: string; alt: string; bytes: number; contentType: string };

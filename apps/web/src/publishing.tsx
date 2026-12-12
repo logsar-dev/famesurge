@@ -11,6 +11,7 @@ import {
   type MeResponse,
   type SiteResponse,
 } from "@famesurge/shared";
+import type { DestinationKind } from "@famesurge/shared";
 import { api, API_URL } from "./api";
 
 type Workspace = MeResponse["workspaces"][number];
@@ -58,7 +59,7 @@ export function PublishingView({ ws, site }: { ws: Workspace; site: SiteResponse
   const [dests, setDests] = useState<DestinationResponse[] | null>(null);
   const [log, setLog] = useState<DeliveryResponse[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState<null | "webhook" | "wordpress">(null);
+  const [adding, setAdding] = useState<null | DestinationKind>(null);
   const [secret, setSecret] = useState<{ title: string; value: string; note: string } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -110,8 +111,8 @@ export function PublishingView({ ws, site }: { ws: Workspace; site: SiteResponse
             {dests.map((d) => (
               <li key={d.id} className={d.active ? "" : "off"}>
                 <div>
-                  <strong>{d.kind === "wordpress" ? "WordPress" : "Webhook"}</strong>
-                  <small className="mono">{d.url}{d.username ? ` · ${d.username}` : ""}</small>
+                  <strong>{KIND_LABEL[d.kind]}</strong>
+                  <small className="mono">{d.detail}</small>
                   <small>
                     {d.lastDelivery
                       ? `Last delivery ${d.lastDelivery.status === "succeeded" ? "succeeded" : d.lastDelivery.status === "failed" ? "failed" : "is sending"} · ${when.format(new Date(d.lastDelivery.at))}`
@@ -148,8 +149,10 @@ export function PublishingView({ ws, site }: { ws: Workspace; site: SiteResponse
         )}
         {manage && !adding && (
           <div className="actions">
-            <button className="btn quiet small" onClick={() => setAdding("webhook")}>Add webhook</button>
-            <button className="btn quiet small" onClick={() => setAdding("wordpress")}>Connect WordPress</button>
+            <span className="fine">Connect:</span>
+            {(["wordpress", "ghost", "webflow", "github", "webhook"] as const).map((k) => (
+              <button key={k} className="btn quiet small" onClick={() => setAdding(k)}>{KIND_LABEL[k]}</button>
+            ))}
           </div>
         )}
         {adding && (
@@ -189,7 +192,7 @@ export function PublishingView({ ws, site }: { ws: Workspace; site: SiteResponse
                     <tr key={d.id}>
                       <td>
                         <code>{d.eventType}</code>
-                        <small>{dest ? (dest.kind === "wordpress" ? "WordPress" : new URL(dest.url).host) : "Removed destination"}</small>
+                        <small>{dest ? KIND_LABEL[dest.kind] : "Removed destination"}</small>
                       </td>
                       <td className="key">{d.postTitle ?? "—"}</td>
                       <td>
@@ -223,20 +226,35 @@ export function PublishingView({ ws, site }: { ws: Workspace; site: SiteResponse
   );
 }
 
+const KIND_LABEL: Record<DestinationKind, string> = { webhook: "Webhook", wordpress: "WordPress", ghost: "Ghost", webflow: "Webflow", github: "GitHub" };
+
+const HELP: Record<DestinationKind, React.ReactNode> = {
+  webhook: <>FameSurge POSTs each article to your endpoint, signed with a secret. See the <a href="https://docs.famesurge.com/webhooks/" target="_blank" rel="noreferrer">webhook guide</a>.</>,
+  wordpress: <>In WordPress, go to <strong>Users → Profile → Application Passwords</strong>, enter “FameSurge”, and click <strong>Add New Application Password</strong>. Use an Author, Editor or Administrator account.</>,
+  ghost: <>In Ghost, go to <strong>Settings → Integrations → Add custom integration</strong>, name it “FameSurge”, and copy the <strong>Admin API key</strong>.</>,
+  webflow: <>In Webflow, open <strong>Site settings → Apps &amp; integrations → API access</strong> and generate a token with CMS read and write access. The collection ID is in the collection's settings in the Designer.</>,
+  github: <>Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained token</a> for the one repository, with <strong>Contents: Read and write</strong>. Each article becomes a Markdown file with front matter, which Hugo, Astro, Jekyll, Eleventy and Next.js blogs can build.</>,
+};
+
 function AddDestination({
   kind,
   siteUrl,
   onAdd,
   onCancel,
 }: {
-  kind: "webhook" | "wordpress";
+  kind: DestinationKind;
   siteUrl: string;
   onAdd: (input: Parameters<typeof api.addDestination>[2]) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [url, setUrl] = useState(kind === "wordpress" ? siteUrl : `${siteUrl}/hooks/content`);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [f, setF] = useState<Record<string, string>>({
+    url: kind === "webhook" ? `${siteUrl}/hooks/content` : kind === "wordpress" || kind === "ghost" ? siteUrl : "",
+    branch: "main",
+    path: "content/posts/{slug}.md",
+    bodyField: "post-body",
+    urlPattern: kind === "webflow" || kind === "github" ? `${siteUrl.replace(/\/$/, "")}/blog/{slug}` : "",
+  });
+  const set = (k: string) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async (e: FormEvent) => {
@@ -244,42 +262,81 @@ function AddDestination({
     setBusy(true);
     setError(null);
     try {
-      await onAdd(kind === "webhook" ? { kind, url } : { kind, url, username, applicationPassword: password });
+      await onAdd(
+        kind === "webhook"
+          ? { kind, url: f.url! }
+          : kind === "wordpress"
+            ? { kind, url: f.url!, username: f.username ?? "", applicationPassword: f.secret ?? "" }
+            : kind === "ghost"
+              ? { kind, url: f.url!, adminApiKey: (f.secret ?? "").trim() }
+              : kind === "webflow"
+                ? { kind, collectionId: (f.collectionId ?? "").trim(), apiToken: (f.secret ?? "").trim(), bodyField: f.bodyField, summaryField: f.summaryField || undefined, imageField: f.imageField || undefined, urlPattern: f.urlPattern }
+                : { kind, repo: (f.repo ?? "").trim(), branch: f.branch, path: f.path, token: (f.secret ?? "").trim(), urlPattern: f.urlPattern },
+      );
     } catch (err) {
-      setError(errText(err, "Couldn't add it."));
+      setError(errText(err, "Couldn't connect it."));
       setBusy(false);
     }
   };
+  const field = (k: string, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: string) => (
+    <label className="field">
+      <span>{label}</span>
+      <input value={f[k] ?? ""} onChange={set(k)} autoComplete="off" {...props} />
+      {hint && <small>{hint}</small>}
+    </label>
+  );
+  const secret = (label: string, placeholder?: string) => field("secret", label, { type: "password", required: true, autoComplete: "new-password", placeholder });
   return (
     <form className="stack add-dest" onSubmit={submit}>
-      <h3>{kind === "webhook" ? "Add a webhook" : "Connect WordPress"}</h3>
+      <h3>{kind === "webhook" ? "Add a webhook" : `Connect ${KIND_LABEL[kind]}`}</h3>
+      <p className="fine">{HELP[kind]}</p>
+      {kind === "webhook" && field("url", "Endpoint URL", { type: "url", required: true, placeholder: "https://" }, "Must be public https. FameSurge doesn't follow redirects, so use the final address.")}
       {kind === "wordpress" && (
-        <p className="fine">
-          In WordPress, go to <strong>Users → Profile → Application Passwords</strong>, enter “FameSurge”, and click <strong>Add New Application Password</strong>. Paste it below. Use an Author, Editor or Administrator account.
-        </p>
+        <>
+          {field("url", "WordPress site address", { type: "url", required: true })}
+          <div className="grid2">
+            {field("username", "Username", { required: true })}
+            {secret("Application password", "xxxx xxxx xxxx xxxx xxxx xxxx")}
+          </div>
+        </>
       )}
-      <label className="field">
-        <span>{kind === "webhook" ? "Endpoint URL" : "WordPress site address"}</span>
-        <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} required placeholder="https://" />
-        {kind === "webhook" && <small>Must be public https. FameSurge doesn't follow redirects, so use the final address.</small>}
-      </label>
-      {kind === "wordpress" && (
-        <div className="grid2">
-          <label className="field">
-            <span>Username</span>
-            <input value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="off" />
-          </label>
-          <label className="field">
-            <span>Application password</span>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="new-password" placeholder="xxxx xxxx xxxx xxxx xxxx xxxx" />
-          </label>
-        </div>
+      {kind === "ghost" && (
+        <>
+          {field("url", "Ghost site address", { type: "url", required: true }, "For example https://yoursite.ghost.io or your own domain.")}
+          {secret("Admin API key", "64f1…:a3b9…")}
+        </>
+      )}
+      {kind === "webflow" && (
+        <>
+          <div className="grid2">
+            {field("collectionId", "Collection ID", { required: true, placeholder: "24 letters and numbers" })}
+            {secret("API token")}
+          </div>
+          <div className="grid2">
+            {field("bodyField", "Body field", {}, "The rich text field for the article, by its slug.")}
+            {field("summaryField", "Summary field (optional)", { placeholder: "post-summary" })}
+          </div>
+          {field("imageField", "Image field (optional)", { placeholder: "main-image" })}
+          {field("urlPattern", "Article address", { placeholder: "https://example.com/blog/{slug}" }, "Where an article ends up, with {slug}. Used for the live link and IndexNow.")}
+        </>
+      )}
+      {kind === "github" && (
+        <>
+          <div className="grid2">
+            {field("repo", "Repository", { required: true, placeholder: "owner/name" })}
+            {field("branch", "Branch")}
+          </div>
+          {field("path", "File path", {}, "Where each article goes, with {slug}.")}
+          {secret("Token", "github_pat_…")}
+          {field("urlPattern", "Article address", { placeholder: "https://example.com/blog/{slug}" }, "Where an article ends up once the site rebuilds, with {slug}.")}
+        </>
       )}
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="actions">
-        <button className="btn" disabled={busy}>{busy ? (kind === "wordpress" ? "Checking…" : "Adding…") : kind === "wordpress" ? "Connect" : "Add webhook"}</button>
+        <button className="btn" disabled={busy}>{busy ? (kind === "webhook" ? "Adding…" : "Checking…") : kind === "webhook" ? "Add webhook" : "Connect"}</button>
         <button type="button" className="btn quiet" onClick={onCancel}>Cancel</button>
       </div>
+      {kind !== "webhook" && <p className="fine">FameSurge checks the details before saving, and stores the {kind === "wordpress" ? "password" : kind === "ghost" ? "key" : "token"} encrypted. It's never shown again.</p>}
     </form>
   );
 }

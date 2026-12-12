@@ -179,6 +179,9 @@ postRoutes.delete("/:postId", async (c) => {
     requirePermission(c, "posts.publish");
     await emitEvent(c.env, c.get("db"), site, post, "post.deleted");
     if (post.liveUrl) await pingIndexNow(site, [post.liveUrl], c.get("fetcher"));
+  } else if (Object.keys(post.externalIds).some((k) => !k.includes(":"))) {
+    // Unpublished, but a copy still sits on a destination as a draft: remove that too.
+    await emitEvent(c.env, c.get("db"), site, post, "post.deleted");
   }
   await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "post.deleted", `Deleted “${post.title || "Untitled"}”${post.status === "published" ? " (it was live)" : ""}`);
   // The article's images go with it.

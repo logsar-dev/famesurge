@@ -5,6 +5,7 @@ import type { Bindings, Db } from "../env";
 import { decryptSecret, newId, randomToken } from "./crypto";
 import { publicPost } from "./content";
 import { isPublicHttpsUrl, signWebhook, timedFetch } from "./outbound";
+import { sendGhost, sendGitHub, sendWebflow } from "./connectors";
 
 type Post = typeof schema.posts.$inferSelect;
 type Site = typeof schema.sites.$inferSelect;
@@ -43,9 +44,11 @@ export async function emitEvent(env: Bindings, db: Db, site: Site, post: Post | 
   const eventId = newEventId();
   const body = await eventPayload(env, db, type, eventId, site, post, now);
   const payload = JSON.stringify(body);
-  // A WordPress delete or unpublish may run after the post row is gone, so it carries its WordPress ID.
+  // A delete or unpublish may run after the post row is gone, so it carries the ID the destination gave the post.
   const payloadFor = (d: Destination) =>
-    d.kind === "wordpress" && post?.externalIds[d.id] ? JSON.stringify({ ...body, wordpress_id: post.externalIds[d.id] }) : payload;
+    d.kind === "webhook" || !post?.externalIds[d.id]
+      ? payload
+      : JSON.stringify({ ...body, external_id: post.externalIds[d.id], ...(d.kind === "wordpress" && { wordpress_id: post.externalIds[d.id] }) });
   const rows: Delivery[] = targets.map((d) => ({
     id: newId(),
     siteId: site.id,
@@ -105,6 +108,22 @@ async function sendWebhook(env: Bindings, dest: Destination, d: Delivery, fetche
   } else await r.res.body?.cancel();
   const error = ok ? null : r.res.status >= 300 && r.res.status < 400 ? `Redirected (${r.res.status}); use the final address` : `Responded ${r.res.status}`;
   return { ok, status: r.res.status, error, ms: r.ms, liveUrl };
+}
+
+/** How a destination is named in messages, e.g. "Ghost at blog.example.com". */
+export function destinationLabel(dest: Pick<Destination, "kind" | "url" | "config">): string {
+  const host = (() => {
+    try {
+      return new URL(dest.url).host;
+    } catch {
+      return dest.url;
+    }
+  })();
+  if (dest.kind === "wordpress") return `WordPress at ${host}`;
+  if (dest.kind === "ghost") return `Ghost at ${host}`;
+  if (dest.kind === "webflow") return `the Webflow collection ${dest.config.collectionId ?? ""}`.trim();
+  if (dest.kind === "github") return `GitHub ${dest.config.repo ?? ""}`.trim();
+  return `the webhook at ${host}`;
 }
 
 // ------------------------------------------------ WordPress
@@ -244,7 +263,16 @@ export async function processDelivery(env: Bindings, db: Db, msg: DeliveryMessag
 
   let r: AttemptResult;
   try {
-    r = dest.kind === "wordpress" ? await sendWordPress(env, db, dest, d, fetcher) : await sendWebhook(env, dest, d, fetcher);
+    r =
+      dest.kind === "wordpress"
+        ? await sendWordPress(env, db, dest, d, fetcher)
+        : dest.kind === "ghost"
+          ? await sendGhost(env, db, dest, d, fetcher)
+          : dest.kind === "webflow"
+            ? await sendWebflow(env, db, dest, d, fetcher)
+            : dest.kind === "github"
+              ? await sendGitHub(env, db, dest, d, fetcher)
+              : await sendWebhook(env, dest, d, fetcher);
   } catch (err) {
     console.error("delivery failed", d.id, err);
     r = { ok: false, status: null, error: "Something went wrong on our side while sending", ms: 0 };
@@ -287,7 +315,7 @@ async function deliveryAlert(env: Bindings, db: Db, d: Delivery, dest: Destinati
   if (!site) return;
   const [post] = d.postId ? await db.select({ title: schema.posts.title }).from(schema.posts).where(eq(schema.posts.id, d.postId)).limit(1) : [];
   const what = post ? `“${post.title || "Untitled"}”` : "An article";
-  const where = dest.kind === "wordpress" ? `WordPress at ${new URL(dest.url).host}` : `the webhook at ${new URL(dest.url).host}`;
+  const where = destinationLabel(dest);
   await alert(env, db, site.workspaceId, {
     subject: giveUp ? `Publishing failed on ${site.name}` : `Publishing to ${site.name} keeps failing`,
     lines: [

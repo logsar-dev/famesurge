@@ -1,7 +1,8 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
-import { schema } from "@famesurge/db";
+import { schema, type DestinationConfig } from "@famesurge/db";
+import { testGhost, testGitHub, testWebflow } from "../lib/connectors";
 import { audit } from "../lib/audit";
 import {
   createApiKeySchema,
@@ -18,7 +19,7 @@ import type { AppEnv } from "../env";
 import { encryptSecret, newId, randomToken, sha256Hex } from "../lib/crypto";
 import { body, iso, requirePermission } from "../lib/http";
 import { isPublicHttpsUrl } from "../lib/outbound";
-import { emitEvent, keyFileUrl, newIndexNowKey, retryNow, testWordPress, verifyIndexNow } from "../lib/publish";
+import { destinationLabel, emitEvent, keyFileUrl, newIndexNowKey, retryNow, testWordPress, verifyIndexNow } from "../lib/publish";
 
 type Delivery = typeof schema.deliveries.$inferSelect;
 type Destination = typeof schema.destinations.$inferSelect;
@@ -65,6 +66,14 @@ async function destination(c: Context<AppEnv>, siteId: string): Promise<Destinat
   return rows[0];
 }
 
+/** One line describing where a destination sends articles. */
+function destinationDetail(d: Pick<Destination, "kind" | "url" | "username" | "config">): string {
+  if (d.kind === "github") return [d.config.repo, d.config.branch, d.config.path].filter(Boolean).join(" · ");
+  if (d.kind === "webflow") return [`Collection ${d.config.collectionId}`, d.config.urlPattern].filter(Boolean).join(" · ");
+  if (d.kind === "wordpress") return `${d.url} · ${d.username}`;
+  return d.url;
+}
+
 // --- Destinations --------------------------------------------------------
 
 publishingRoutes.get("/destinations", async (c) => {
@@ -79,7 +88,7 @@ publishingRoutes.get("/destinations", async (c) => {
       .where(eq(schema.deliveries.destinationId, d.id))
       .orderBy(desc(schema.deliveries.createdAt))
       .limit(1);
-    res.push({ id: d.id, kind: d.kind, url: d.url, username: d.username, active: d.active, createdAt: iso(d.createdAt), lastDelivery: last ? { status: last.status, at: iso(last.at) } : null });
+    res.push({ id: d.id, kind: d.kind, detail: destinationDetail(d), url: d.url, username: d.username, active: d.active, createdAt: iso(d.createdAt), lastDelivery: last ? { status: last.status, at: iso(last.at) } : null });
   }
   return c.json(res);
 });
@@ -88,31 +97,62 @@ publishingRoutes.post("/destinations", async (c) => {
   requirePermission(c, "sites.manage");
   const input = await body(c, createDestinationSchema);
   const s = await site(c);
-  if (!isPublicHttpsUrl(input.url)) throw new HTTPException(400, { message: "Use a public https:// address, not localhost or an IP address." });
   let secret: string;
   let username = "";
-  if (input.kind === "wordpress") {
-    const problem = await testWordPress(input.url, input.username, input.applicationPassword, c.get("fetcher"));
+  let url: string;
+  let config: DestinationConfig = {};
+  const fetcher = c.get("fetcher");
+  const check = (problem: string | null) => {
     if (problem) throw new HTTPException(400, { message: problem });
-    secret = input.applicationPassword.replace(/\s+/g, "");
-    username = input.username;
-  } else secret = `whsec_${randomToken(24)}`;
+  };
+  switch (input.kind) {
+    case "webhook":
+      if (!isPublicHttpsUrl(input.url)) throw new HTTPException(400, { message: "Use a public https:// address, not localhost or an IP address." });
+      secret = `whsec_${randomToken(24)}`;
+      url = input.url;
+      break;
+    case "wordpress":
+      check(await testWordPress(input.url, input.username, input.applicationPassword, fetcher));
+      secret = input.applicationPassword.replace(/\s+/g, "");
+      username = input.username;
+      url = input.url.replace(/\/+$/, "");
+      break;
+    case "ghost":
+      check(await testGhost(input.url, input.adminApiKey, fetcher));
+      secret = input.adminApiKey;
+      url = input.url.replace(/\/+$/, "");
+      break;
+    case "webflow":
+      config = { collectionId: input.collectionId, bodyField: input.bodyField || undefined, summaryField: input.summaryField || undefined, imageField: input.imageField || undefined, urlPattern: input.urlPattern || undefined };
+      check(await testWebflow(config, input.apiToken, fetcher));
+      secret = input.apiToken;
+      url = input.urlPattern ? new URL(input.urlPattern.replace("{slug}", "")).origin : `https://webflow.com/collections/${input.collectionId}`;
+      break;
+    case "github":
+      config = { repo: input.repo, branch: input.branch || "main", path: input.path || "content/posts/{slug}.md", urlPattern: input.urlPattern || undefined };
+      check(await testGitHub(config, input.token, fetcher));
+      secret = input.token;
+      url = `https://github.com/${input.repo}`;
+      break;
+  }
   const row: Destination = {
     id: newId(),
     workspaceId: c.get("workspaceId"),
     siteId: s.id,
     kind: input.kind,
-    url: input.kind === "wordpress" ? input.url.replace(/\/+$/, "") : input.url,
+    url,
     username,
+    config,
     secretCiphertext: await encryptSecret(secret, c.env.TOKEN_ENCRYPTION_KEY),
     active: true,
     createdAt: Date.now(),
   };
   await c.get("db").insert(schema.destinations).values(row);
-  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "destination.added", `Connected ${row.kind === "wordpress" ? "WordPress" : "a webhook"} at ${new URL(row.url).host} to ${s.name}`);
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "destination.added", `Connected ${destinationLabel(row)} to ${s.name}`);
   const res: DestinationCreated = {
     id: row.id,
     kind: row.kind,
+    detail: destinationDetail(row),
     url: row.url,
     username,
     active: true,
@@ -130,7 +170,7 @@ publishingRoutes.patch("/destinations/:destinationId", async (c) => {
   const { active } = (await c.req.json().catch(() => ({}))) as { active?: unknown };
   if (typeof active !== "boolean") throw new HTTPException(400, { message: "Send { active: true | false }" });
   await c.get("db").update(schema.destinations).set({ active }).where(eq(schema.destinations.id, d.id));
-  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, active ? "destination.enabled" : "destination.disabled", `Turned ${active ? "on" : "off"} publishing to ${new URL(d.url).host}`);
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, active ? "destination.enabled" : "destination.disabled", `Turned ${active ? "on" : "off"} publishing to ${destinationLabel(d)}`);
   return c.json({ ok: true });
 });
 
@@ -154,7 +194,7 @@ publishingRoutes.delete("/destinations/:destinationId", async (c) => {
   const s = await site(c);
   const d = await destination(c, s.id);
   await c.get("db").delete(schema.destinations).where(eq(schema.destinations.id, d.id));
-  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "destination.removed", `Removed publishing to ${new URL(d.url).host} from ${s.name}`);
+  await audit(c.get("db"), c.get("workspaceId"), c.get("user").id, "destination.removed", `Removed ${destinationLabel(d)} from ${s.name}`);
   return c.json({ ok: true });
 });
 
