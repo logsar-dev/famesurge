@@ -37,6 +37,11 @@ export interface Bindings {
   GEMINI_BASE_URL?: string;
   /** Public base URL for images; defaults to API_URL + "/media". */
   CDN_URL?: string;
+  /** DataForSEO API login and password (secrets), for rank tracking. */
+  DATAFORSEO_LOGIN?: string;
+  DATAFORSEO_PASSWORD?: string;
+  /** How many Google results to check per search (10–100). Deeper costs more. */
+  RANK_DEPTH?: string;
   /** Cloudflare Images binding: converts uploads and generated images to WebP. Optional. */
   IMAGE_TOOLS?: ImagesBinding;
   /** Cloudflare Email Service binding for sign-in links, invites and alerts. */
@@ -64,6 +69,8 @@ export interface SyncMessage {
   siteId: string;
   date: string; // YYYY-MM-DD
   health?: true;
+  /** Check this competitor's sitemap and watched pages. */
+  competitorId?: string;
   /** Write the Autopilot article for this slot. */
   autopilot?: true;
   slotAt?: number;

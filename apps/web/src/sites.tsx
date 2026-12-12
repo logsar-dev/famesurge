@@ -10,6 +10,7 @@ import { lazy, Suspense } from "react";
 const PostsView = lazy(() => import("./writer").then((m) => ({ default: m.PostsView })));
 const Writer = lazy(() => import("./writer").then((m) => ({ default: m.Writer })));
 const PublishingView = lazy(() => import("./publishing").then((m) => ({ default: m.PublishingView })));
+const RankingsView = lazy(() => import("./rankings").then((m) => ({ default: m.RankingsView })));
 const AutopilotView = lazy(() => import("./autopilot").then((m) => ({ default: m.AutopilotView })));
 const OpportunitiesView = lazy(() => import("./opportunities").then((m) => ({ default: m.OpportunitiesView })));
 const TrendsView = lazy(() => import("./radar").then((m) => ({ default: m.TrendsView })));
@@ -285,7 +286,7 @@ function SiteForm({
 
 // ------------------------------------------------------------------ site page
 
-export type SiteView = "performance" | "posts" | "publishing" | "settings" | "trends" | "health" | "opportunities" | "autopilot" | { page: string } | { post: string };
+export type SiteView = "performance" | "posts" | "publishing" | "settings" | "trends" | "health" | "opportunities" | "autopilot" | "rankings" | { page: string } | { post: string };
 
 export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; view: SiteView }) {
   const [site, setSite] = useState<SiteResponse | null>(null);
@@ -332,9 +333,14 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
         <a href={site.url} target="_blank" rel="noreferrer">{site.url.replace(/^https?:\/\//, "")}</a>
         {site.niche ? ` · ${site.niche}` : ""}
       </p>
-      <nav className="tabs" aria-label="Site">
+      <nav className="tabs" aria-label="Site" ref={(el) => {
+        // On narrow screens the tabs scroll sideways; keep the current one in view.
+        const cur = el?.querySelector<HTMLElement>('[aria-current="page"]');
+        if (el && cur && (cur.offsetLeft < el.scrollLeft || cur.offsetLeft + cur.offsetWidth > el.scrollLeft + el.clientWidth)) el.scrollLeft = cur.offsetLeft - 16;
+      }}>
         <a href={`/sites/${site.id}`} aria-current={tab === "performance" ? "page" : undefined} onClick={go(`/sites/${site.id}`)}>Performance</a>
         <a href={`/sites/${site.id}/opportunities`} aria-current={tab === "opportunities" ? "page" : undefined} onClick={go(`/sites/${site.id}/opportunities`)}>Opportunities</a>
+        <a href={`/sites/${site.id}/rankings`} aria-current={tab === "rankings" ? "page" : undefined} onClick={go(`/sites/${site.id}/rankings`)}>Rankings</a>
         <a href={`/sites/${site.id}/trends`} aria-current={tab === "trends" ? "page" : undefined} onClick={go(`/sites/${site.id}/trends`)}>Trends</a>
         <a href={`/sites/${site.id}/posts`} aria-current={tab === "posts" ? "page" : undefined} onClick={go(`/sites/${site.id}/posts`)}>Articles</a>
         <a href={`/sites/${site.id}/autopilot`} aria-current={tab === "autopilot" ? "page" : undefined} onClick={go(`/sites/${site.id}/autopilot`)}>Autopilot</a>
@@ -346,7 +352,7 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
       </nav>
       {flag && <p className={flag.ok ? "notice ok" : "notice"} role="status">{flag.text}</p>}
 
-      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "autopilot" ? <Suspense fallback={<Loading />}><AutopilotView ws={ws} site={site} /></Suspense> : tab === "opportunities" ? <Suspense fallback={<Loading />}><OpportunitiesView ws={ws} site={site} /></Suspense> : tab === "trends" ? <Suspense fallback={<Loading />}><TrendsView ws={ws} site={site} /></Suspense> : tab === "health" ? <Suspense fallback={<Loading />}><HealthView ws={ws} site={site} onChange={setSite} /></Suspense> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
+      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "rankings" ? <Suspense fallback={<Loading />}><RankingsView ws={ws} site={site} /></Suspense> : tab === "autopilot" ? <Suspense fallback={<Loading />}><AutopilotView ws={ws} site={site} /></Suspense> : tab === "opportunities" ? <Suspense fallback={<Loading />}><OpportunitiesView ws={ws} site={site} /></Suspense> : tab === "trends" ? <Suspense fallback={<Loading />}><TrendsView ws={ws} site={site} /></Suspense> : tab === "health" ? <Suspense fallback={<Loading />}><HealthView ws={ws} site={site} onChange={setSite} /></Suspense> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
       <SearchConsoleCard ws={ws} site={site} manage={manage} onChange={setSite} reload={load} />
 
       <SiteForm

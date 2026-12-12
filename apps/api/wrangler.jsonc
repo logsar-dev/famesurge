@@ -1,6 +1,7 @@
 {
   // FameSurge API Worker. Secrets (never in this file):
   //   wrangler secret put GEMINI_API_KEY
+  //   wrangler secret put DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD (rank tracking)
   //   wrangler secret put GOOGLE_CLIENT_SECRET
   //   wrangler secret put TOKEN_ENCRYPTION_KEY   (32 random bytes, base64)
   //   wrangler secret put SESSION_SECRET         (32 random bytes, base64)

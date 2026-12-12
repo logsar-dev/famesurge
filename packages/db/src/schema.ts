@@ -462,3 +462,78 @@ export const autopilotTopics = sqliteTable(
   },
   (t) => ({ siteIdx: index("autopilot_topics_site_idx").on(t.siteId, t.status, t.position) }),
 );
+
+/** Searches whose Google position is checked every day (through DataForSEO). */
+export const trackedKeywords = sqliteTable(
+  "tracked_keywords",
+  {
+    id: text("id").primaryKey(),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    keyword: text("keyword").notNull(),
+    /** DataForSEO location code, e.g. 2566 Nigeria, 2840 United States. */
+    locationCode: integer("location_code").notNull(),
+    languageCode: text("language_code").notNull().default("en"),
+    device: text("device", { enum: ["desktop", "mobile"] }).notNull().default("desktop"),
+    createdAt: createdAt(),
+  },
+  (t) => ({ siteIdx: index("tracked_keywords_site_idx").on(t.siteId), uniq: uniqueIndex("tracked_keywords_uniq").on(t.siteId, t.keyword, t.locationCode, t.device) }),
+);
+
+/** One day's position for a tracked search, plus where competitors ranked in the same results. */
+export const rankChecks = sqliteTable(
+  "rank_checks",
+  {
+    keywordId: text("keyword_id").notNull().references(() => trackedKeywords.id, { onDelete: "cascade" }),
+    date: text("date").notNull(),
+    /** Null when the site isn't in the results checked. */
+    position: integer("position"),
+    url: text("url"),
+    competitors: text("competitors", { mode: "json" }).$type<Record<string, number>>().notNull().default(sql`'{}'`),
+    checkedAt: integer("checked_at").notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.keywordId, t.date] }) }),
+);
+
+/** DataForSEO tasks posted and not yet collected. */
+export const rankTasks = sqliteTable("rank_tasks", {
+  taskId: text("task_id").primaryKey(),
+  keywordId: text("keyword_id").notNull().references(() => trackedKeywords.id, { onDelete: "cascade" }),
+  date: text("date").notNull(),
+  postedAt: integer("posted_at").notNull(),
+});
+
+/** Competitor sites to watch for new posts, changed pages and rankings. */
+export const competitors = sqliteTable(
+  "competitors",
+  {
+    id: text("id").primaryKey(),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    domain: text("domain").notNull(),
+    lastCheckedAt: integer("last_checked_at"),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+  },
+  (t) => ({ siteIdx: index("competitors_site_idx").on(t.siteId), uniq: uniqueIndex("competitors_uniq").on(t.siteId, t.domain) }),
+);
+
+/** Pages seen in a competitor's sitemap; watched ones are fetched daily for changes. */
+export const competitorPages = sqliteTable(
+  "competitor_pages",
+  {
+    id: text("id").primaryKey(),
+    competitorId: text("competitor_id").notNull().references(() => competitors.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    /** First seen after the first scan, so it's new. */
+    isNew: integer("is_new", { mode: "boolean" }).notNull().default(false),
+    watched: integer("watched", { mode: "boolean" }).notNull().default(false),
+    title: text("title"),
+    h1: text("h1"),
+    wordCount: integer("word_count"),
+    contentHash: text("content_hash"),
+    /** What changed at the last change, e.g. "Title changed; +240 words". */
+    lastChange: text("last_change"),
+    lastChangedAt: integer("last_changed_at"),
+    firstSeenAt: integer("first_seen_at").notNull(),
+  },
+  (t) => ({ compIdx: index("competitor_pages_comp_idx").on(t.competitorId, t.firstSeenAt), uniq: uniqueIndex("competitor_pages_uniq").on(t.competitorId, t.url) }),
+);

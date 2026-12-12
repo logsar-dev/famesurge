@@ -565,3 +565,21 @@ code { font-size: .9em; background: var(--paper-2); padding: 1px 5px; border-rad
 .topic-list small { color: var(--slate); font-size: 12.5px; }
 .topic-actions { float: right; display: inline-flex; gap: 10px; }
 .row-form textarea { font: inherit; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; resize: vertical; width: 100%; }
+
+/* ---------------------------------------------------------------- rankings */
+.rankings > .notice:first-child { margin-top: 16px; }
+.big-num { font: 700 17px var(--display); }
+.up { color: var(--moss-dark); font-weight: 600; }
+.down { color: var(--down); font-weight: 600; }
+.small { font-size: 13px; }
+.spark { display: block; }
+.comp-col { font-size: 12px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-add { margin-top: 16px; align-items: end; }
+.comp-list { display: grid; gap: 16px; margin-top: 14px; }
+.comp { border: 1px solid var(--rule); border-radius: 12px; padding: 16px 18px; background: #fff; }
+.comp h3 { margin: 0; font-size: 17px; }
+.comp h4 { font-size: 13px; color: var(--slate); margin: 16px 0 6px; font-weight: 600; }
+.comp-pages { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.comp-pages li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 14px; }
+.comp-pages small { color: var(--slate); font-size: 12.5px; }
+.comp .row-form { margin-top: 12px; }

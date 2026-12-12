@@ -160,6 +160,75 @@ export const addTopicsSchema = z.object({
   topics: z.array(z.object({ keyword: z.string().trim().min(2, "Enter a search to write about").max(120), notes: z.string().trim().max(1000).optional() })).min(1).max(50),
 });
 
+// ---------------------------------------------------------------- Rankings and competitors
+
+/** Countries for rank tracking, as DataForSEO location codes. */
+export const RANK_LOCATIONS: Array<{ code: number; name: string }> = [
+  { code: 2566, name: "Nigeria" },
+  { code: 2288, name: "Ghana" },
+  { code: 2404, name: "Kenya" },
+  { code: 2710, name: "South Africa" },
+  { code: 2840, name: "United States" },
+  { code: 2826, name: "United Kingdom" },
+  { code: 2124, name: "Canada" },
+  { code: 2036, name: "Australia" },
+  { code: 2356, name: "India" },
+];
+export const MAX_TRACKED_KEYWORDS = 100;
+export const MAX_COMPETITORS = 10;
+
+export const addKeywordsSchema = z.object({
+  keywords: z.array(z.string().trim().min(2).max(120)).min(1).max(MAX_TRACKED_KEYWORDS),
+  locationCode: z.number().int().refine((c) => RANK_LOCATIONS.some((l) => l.code === c), "Pick a country"),
+  device: z.enum(["desktop", "mobile"]).default("desktop"),
+});
+export interface RankRow {
+  id: string;
+  keyword: string;
+  location: string;
+  device: "desktop" | "mobile";
+  /** Today's (latest) position, null if not in the results checked. */
+  position: number | null;
+  /** Position 7 days before the latest check. */
+  previous: number | null;
+  url: string | null;
+  /** Latest positions of each competitor domain. */
+  competitors: Record<string, number>;
+  /** Up to 30 days, oldest first. */
+  history: Array<{ date: string; position: number | null }>;
+  checkedAt: string | null;
+}
+export interface RankingsResponse {
+  /** False until an admin adds DataForSEO's login. */
+  enabled: boolean;
+  depth: number;
+  competitors: string[];
+  keywords: RankRow[];
+}
+
+export const addCompetitorSchema = z.object({ domain: z.string().trim().min(3).max(200) });
+export interface CompetitorPage {
+  id: string;
+  url: string;
+  title: string | null;
+  isNew: boolean;
+  watched: boolean;
+  wordCount: number | null;
+  lastChange: string | null;
+  lastChangedAt: string | null;
+  firstSeenAt: string;
+}
+export interface CompetitorResponse {
+  id: string;
+  domain: string;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  pages: number;
+  /** New posts, newest first (last 60 days). */
+  newPages: CompetitorPage[];
+  watched: CompetitorPage[];
+}
+
 export interface OnboardingResponse {
   site: boolean;
   searchConsole: boolean;

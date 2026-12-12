@@ -7,6 +7,7 @@ import { processDelivery, type DeliveryMessage } from "./lib/publish";
 import { SCHEDULER_CRON, runScheduled } from "./lib/golive";
 import { runHealthCheck } from "./lib/health";
 import { queueDueAutopilot, writeForSlot } from "./lib/autopilot";
+import { checkCompetitor, collectRankResults, postRankTasks } from "./lib/rankings";
 
 const app = createApp();
 const dbFor = (env: Bindings) => drizzle(env.DB, { schema }) as unknown as Db;
@@ -20,6 +21,7 @@ export default {
     if (event.cron === SCHEDULER_CRON) {
       ctx.waitUntil(runScheduled(env, db).then((r) => r.published + r.failed > 0 && console.log(`scheduled: ${r.published} published, ${r.failed} failed`)));
       ctx.waitUntil(queueDueAutopilot(env, db).then((n) => n > 0 && console.log(`autopilot: queued ${n}`)));
+      ctx.waitUntil(collectRankResults(env, db).then((n) => n > 0 && console.log(`rankings: collected ${n}`)).catch((err) => console.error("rank collect failed", err)));
       return;
     }
     ctx.waitUntil(
@@ -29,7 +31,12 @@ export default {
         for (let i = 0; i < sites.length; i += 100) {
           await env.GSC_QUEUE.sendBatch(sites.slice(i, i + 100).map((s) => ({ body: { siteId: s.id, date: "", health: true as const } })));
         }
-        console.log(`queued daily sync for ${n} sites and health checks for ${sites.length}`);
+        const comps = await db.select({ id: schema.competitors.id, siteId: schema.competitors.siteId }).from(schema.competitors);
+        for (let i = 0; i < comps.length; i += 100) {
+          await env.GSC_QUEUE.sendBatch(comps.slice(i, i + 100).map((c) => ({ body: { siteId: c.siteId, date: "", competitorId: c.id } })));
+        }
+        const posted = await postRankTasks(env, db).catch((err) => (console.error("rank tasks failed", err), 0));
+        console.log(`queued daily sync for ${n} sites, health checks for ${sites.length}, ${comps.length} competitors; posted ${posted} rank checks`);
       })(),
     );
   },
@@ -48,6 +55,11 @@ export default {
     const tokenCache = new Map<string, string>();
     for (const msg of batch.messages) {
       const body = msg.body as SyncMessage;
+      if (body.competitorId) {
+        await checkCompetitor(db, body.competitorId).catch((err) => console.error("competitor check failed", body.competitorId, err));
+        msg.ack();
+        continue;
+      }
       if (body.autopilot && body.slotAt) {
         await writeForSlot(env, db, body.siteId, body.slotAt).catch((err) => console.error("autopilot failed", body.siteId, err));
         msg.ack();

@@ -135,7 +135,7 @@ export function AutopilotView({ ws, site }: { ws: Workspace; site: SiteResponse 
             <label className="field">
               <span>Time zone</span>
               <select value={form.timezone} disabled={!manage} onChange={(e) => set("timezone", e.target.value)}>
-                {tzList.map((z) => (
+                {(tzList.includes(form.timezone) ? tzList : [form.timezone, ...tzList]).map((z) => (
                   <option key={z} value={z}>{z.replace(/_/g, " ")}</option>
                 ))}
               </select>

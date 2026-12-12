@@ -101,3 +101,13 @@ After that, pushes to `main` deploy through GitHub Actions once `DEPLOY_ENABLED`
 ## famesurge.com blog
 
 `apps/site` serves `/blog/`, `/blog/<slug>/`, `/blog/feed.xml` and adds posts to `/sitemap.xml`, all read from the Content API with the secret `CONTENT_API_KEY` (a famesurge.com API key with both scopes), cached for 5 minutes. Each post reports its URL back to FameSurge once.
+
+## Phase 2
+
+- **Opportunities** (`lib/opportunities.ts`): striking distance (positions 8–20), low CTR against a typical CTR curve, decay (−30% clicks vs the 28 days before) and missing content (no page in the top 20). Title ideas for low-CTR pages use one AI generation.
+- **Content score** (`packages/shared/src/content-score.ts`): 100 points across search basics, readability, AI citability and images, computed in the browser.
+- **Image SEO**: the `IMAGE_TOOLS` Images binding turns JPEG/PNG into WebP at most 1600 px wide when that's smaller; alt text can be written by Claude from the image itself.
+- **More destinations** (`lib/connectors.ts`): Ghost Admin API, Webflow CMS v2 (live items) and GitHub (Markdown with front matter). Settings live in `destinations.config`.
+- **Autopilot** (`lib/autopilot.ts`): the 5-minute cron queues sites whose next article is due; the queue consumer writes outline, draft and image. Review mode writes 48 h ahead and waits for approval; auto mode writes 6 h ahead and schedules.
+- **Rankings** (`lib/rankings.ts`): DataForSEO standard queue. The daily cron posts one task per tracked search (`RANK_DEPTH`, default 30 results); the 5-minute cron collects ready tasks and emails rank drops. Needs the secrets `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD`.
+- **Competitors**: nightly sitemap scans for new posts and fetches of watched pages for changes; no third party.

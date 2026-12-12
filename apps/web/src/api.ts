@@ -40,6 +40,8 @@ import type {
   TitleSuggestionsResponse,
   AutopilotResponse,
   AutopilotSettings,
+  RankingsResponse,
+  CompetitorResponse,
 } from "@famesurge/shared";
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? "http://localhost:8787";
@@ -112,6 +114,14 @@ export const api = {
     call<PagePerformance>(`/workspaces/${ws}/sites/${id}/page?url=${encodeURIComponent(url)}&days=${days}`),
   cannibalization: (ws: string, id: string) => call<CannibalizationResponse>(`/workspaces/${ws}/sites/${id}/cannibalization?days=90`),
 
+  rankings: (ws: string, site: string) => call<RankingsResponse>(`/workspaces/${ws}/sites/${site}/rankings`),
+  trackKeywords: (ws: string, site: string, keywords: string[], locationCode: number, device: "desktop" | "mobile") =>
+    call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/rankings/keywords`, send("POST", { keywords, locationCode, device })),
+  removeKeyword: (ws: string, site: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/rankings/keywords/${id}`, send("DELETE")),
+  competitors: (ws: string, site: string) => call<CompetitorResponse[]>(`/workspaces/${ws}/sites/${site}/competitors`),
+  addCompetitor: (ws: string, site: string, domain: string) => call<{ id: string }>(`/workspaces/${ws}/sites/${site}/competitors`, send("POST", { domain })),
+  removeCompetitor: (ws: string, site: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/competitors/${id}`, send("DELETE")),
+  watchPage: (ws: string, site: string, id: string, url: string, watched: boolean) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/competitors/${id}/watch`, send("POST", { url, watched })),
   autopilot: (ws: string, site: string) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot`),
   saveAutopilot: (ws: string, site: string, s: AutopilotSettings) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot`, send("PUT", s)),
   runAutopilot: (ws: string, site: string) => call<AutopilotResponse>(`/workspaces/${ws}/sites/${site}/autopilot/run`, send("POST")),
