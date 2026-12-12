@@ -196,6 +196,8 @@ export interface RankRow {
   competitors: Record<string, number>;
   /** Up to 30 days, oldest first. */
   history: Array<{ date: string; position: number | null }>;
+  /** Google's AI Overview at the latest check: null when none was shown. */
+  aiOverview: { cited: boolean; url: string | null; competitors: string[] } | null;
   checkedAt: string | null;
 }
 export interface RankingsResponse {
@@ -251,6 +253,8 @@ export interface WorkspaceResponse {
   name: string;
   role: Role;
   createdAt: string;
+  plan: "free" | "pro" | "agency";
+  brand: WorkspaceBrand;
 }
 
 export interface MemberResponse {
@@ -862,3 +866,195 @@ export interface IndexNowResponse {
 }
 export * from "./agent-prompt";
 export * from "./content-score";
+
+// ---------------------------------------------------------------- Phase 3: AI visibility
+
+export const AI_ENGINES = [
+  { id: "chat_gpt", name: "ChatGPT", model: "gpt-4.1-mini" },
+  { id: "perplexity", name: "Perplexity", model: "sonar" },
+  { id: "gemini", name: "Gemini", model: "gemini-2.5-flash" },
+] as const;
+export type AiEngineId = (typeof AI_ENGINES)[number]["id"];
+export const MAX_AI_PROMPTS = 25;
+
+export const aiSettingsSchema = z.object({
+  engines: z.array(z.enum(["chat_gpt", "perplexity", "gemini"])).min(1, "Choose at least one assistant").max(3),
+  brand: z.string().trim().max(60).nullable().optional(),
+  country: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{2}$/, "Use a two-letter country code, e.g. NG")
+    .nullable()
+    .optional(),
+});
+export const addAiPromptsSchema = z.object({
+  prompts: z.array(z.string().trim().min(8, "Write each question in full").max(300)).min(1).max(MAX_AI_PROMPTS),
+});
+
+export interface AiAnswer {
+  engine: AiEngineId;
+  date: string;
+  mentioned: boolean;
+  cited: boolean;
+  citedUrls: string[];
+  competitors: string[];
+  sources: Array<{ title: string; url: string }>;
+  answer: string;
+  error: string | null;
+}
+export interface AiPromptRow {
+  id: string;
+  prompt: string;
+  /** The latest answer from each engine. */
+  answers: AiAnswer[];
+  /** Whether each engine cited the site in the run before, for the change arrow. */
+  before: Partial<Record<AiEngineId, boolean>>;
+}
+export interface AiVisibilityResponse {
+  enabled: boolean;
+  settings: { engines: AiEngineId[]; brand: string; country: string | null };
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  /** DataForSEO spend on AI checks for this site this month, in US dollars. */
+  spentThisMonth: number;
+  prompts: AiPromptRow[];
+  /** From the daily rank checks: Google's AI Overview on tracked searches. */
+  overview: {
+    tracked: number;
+    shown: number;
+    cited: number;
+    rows: Array<{ keyword: string; cited: boolean; url: string | null; competitors: string[]; date: string }>;
+  };
+}
+
+export interface LlmsTxtResponse {
+  text: string;
+  intro: string;
+  articles: number;
+  /** Published articles left out because FameSurge doesn't know their live URL. */
+  missingUrls: number;
+}
+
+// ---------------------------------------------------------------- Phase 3: Link Exchange
+
+export const LINK_RELS = ["sponsored", "nofollow", "follow"] as const;
+export type LinkRel = (typeof LINK_RELS)[number];
+/** Links a site can receive per calendar month, by plan. */
+export const LINK_PLAN_CAPS = { free: 2, pro: 8, agency: 30 } as const;
+/** Every member starts with this many links it can receive before it has given any. */
+export const LINK_STARTING_CREDIT = 2;
+
+export const linkSettingsSchema = z.object({
+  enabled: z.boolean(),
+  topics: z.array(z.string().trim().toLowerCase().min(2).max(40)).min(1, "Add at least one topic").max(8),
+  rel: z.enum(LINK_RELS),
+  /** Must be true to choose followed links. */
+  acceptFollowRisk: z.boolean().optional(),
+  givePerMonth: z.number().int().min(0).max(20),
+});
+export const linkRequestSchema = z.object({
+  targetPostId: z.string().min(1),
+  fromPostId: z.string().min(1),
+  anchor: z.string().trim().min(2).max(60),
+});
+export const linkDecisionSchema = z.object({
+  /** The giver may reword the sentence; it must still contain the anchor text. */
+  sentence: z.string().trim().min(10).max(400).optional(),
+});
+
+export type LinkStatus = "requested" | "placed" | "live" | "missing" | "declined" | "cancelled" | "removed";
+export interface LinkPlacement {
+  id: string;
+  status: LinkStatus;
+  from: { siteId: string; siteName: string; siteUrl: string; postId: string | null; postTitle: string; postUrl: string | null };
+  to: { siteId: string; siteName: string; siteUrl: string; url: string };
+  anchor: string;
+  sentence: string;
+  rel: LinkRel;
+  createdAt: string;
+  liveAt: string | null;
+  lastCheckedAt: string | null;
+  checkError: string | null;
+}
+export interface LinkMatch {
+  siteId: string;
+  siteName: string;
+  siteUrl: string;
+  topics: string[];
+  postId: string;
+  postTitle: string;
+  postUrl: string;
+  rel: LinkRel;
+  /** 0–1: how closely the article fits the page to link to. */
+  fit: number;
+}
+export interface LinkExchangeResponse {
+  settings: { enabled: boolean; topics: string[]; rel: LinkRel; followAccepted: boolean; givePerMonth: number };
+  /** Links given minus received, plus the starting credit. A site needs at least 1 to ask for a link. */
+  balance: number;
+  received: number;
+  given: number;
+  /** Requests this month against the plan's cap. */
+  requestedThisMonth: number;
+  monthlyCap: number;
+  placedThisMonth: number;
+  incoming: LinkPlacement[];
+  outgoing: LinkPlacement[];
+  giving: LinkPlacement[];
+}
+
+// ---------------------------------------------------------------- Phase 3: agencies
+
+export interface WorkspaceBrand {
+  name: string | null;
+  color: string | null;
+  logoUrl: string | null;
+}
+export const brandSchema = z.object({
+  name: z.string().trim().max(60).nullable(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Use a hex colour like #1f6f4a")
+    .nullable(),
+});
+
+export interface ReportResponse {
+  month: string;
+  period: { start: string; end: string; prevStart: string; prevEnd: string };
+  brand: WorkspaceBrand;
+  site: { id: string; name: string; url: string };
+  search: {
+    connected: boolean;
+    now: Metrics;
+    before: Metrics;
+    daily: Array<{ date: string; clicks: number; impressions: number }>;
+    pages: Array<{ key: string; clicks: number; impressions: number; position: number | null }>;
+    queries: Array<{ key: string; clicks: number; impressions: number; position: number | null }>;
+  };
+  published: Array<{ title: string; url: string | null; publishedAt: string }>;
+  rankings: {
+    tracked: number;
+    top3: number;
+    top10: number;
+    avgNow: number | null;
+    avgBefore: number | null;
+    movers: Array<{ keyword: string; from: number | null; to: number | null }>;
+  };
+  ai: { answers: number; cited: number; mentioned: number; overviewShown: number; overviewCited: number };
+  links: { gained: number; live: number };
+  generatedAt: string;
+}
+
+export interface ClientOverview {
+  workspaceId: string;
+  name: string;
+  role: Role;
+  plan: "free" | "pro" | "agency";
+  sites: number;
+  clicks: number;
+  clicksBefore: number;
+  published30: number;
+  awaitingReview: number;
+  needsAttention: number;
+}

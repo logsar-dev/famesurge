@@ -43,7 +43,7 @@ describe("rank tracking", () => {
         return Response.json({ tasks: tasks.map((x) => ({ id: `task${++n}`, status_code: 20100, data: { tag: x.tag } })) });
       },
       "https://api.dataforseo.com/v3/serp/google/organic/tasks_ready": () => Response.json({ tasks: [{ result: [{ id: `task${n}` }] }] }),
-      "https://api.dataforseo.com/v3/serp/google/organic/task_get/regular/*": () => Response.json(serp(position)),
+      "https://api.dataforseo.com/v3/serp/google/organic/task_get/advanced/*": () => Response.json(serp(position)),
     });
     await t.request(`${t.base}/competitors`, { method: "POST", cookie: t.owner.cookie, body: json({ domain: "https://www.PlantsRUs.com/blog" }) });
     expect((await t.request(`${t.base}/rankings/keywords`, { method: "POST", cookie: t.owner.cookie, body: json({ keywords: ["Repot Snake Plant", "repot snake plant"], locationCode: 2566 }) })).status).toBe(201);

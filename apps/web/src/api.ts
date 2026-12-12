@@ -42,6 +42,15 @@ import type {
   AutopilotSettings,
   RankingsResponse,
   CompetitorResponse,
+  AiVisibilityResponse,
+  AiEngineId,
+  LlmsTxtResponse,
+  LinkExchangeResponse,
+  LinkMatch,
+  LinkPlacement,
+  LinkRel,
+  ReportResponse,
+  ClientOverview,
 } from "@famesurge/shared";
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? "http://localhost:8787";
@@ -114,6 +123,31 @@ export const api = {
     call<PagePerformance>(`/workspaces/${ws}/sites/${id}/page?url=${encodeURIComponent(url)}&days=${days}`),
   cannibalization: (ws: string, id: string) => call<CannibalizationResponse>(`/workspaces/${ws}/sites/${id}/cannibalization?days=90`),
 
+  aiVisibility: (ws: string, site: string) => call<AiVisibilityResponse>(`/workspaces/${ws}/sites/${site}/ai-visibility`),
+  aiSettings: (ws: string, site: string, input: { engines: AiEngineId[]; brand: string | null; country: string | null }) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/ai-visibility/settings`, send("PUT", input)),
+  addAiPrompts: (ws: string, site: string, prompts: string[]) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/ai-visibility/prompts`, send("POST", { prompts })),
+  removeAiPrompt: (ws: string, site: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/ai-visibility/prompts/${id}`, send("DELETE")),
+  suggestAiPrompts: (ws: string, site: string) => call<{ prompts: string[] }>(`/workspaces/${ws}/sites/${site}/ai-visibility/suggest`, send("POST")),
+  runAiChecks: (ws: string, site: string) => call<{ queued: number }>(`/workspaces/${ws}/sites/${site}/ai-visibility/run`, send("POST")),
+  llmsTxt: (ws: string, site: string) => call<LlmsTxtResponse>(`/workspaces/${ws}/sites/${site}/llms-txt`),
+  saveLlmsIntro: (ws: string, site: string, intro: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/llms-txt`, send("PUT", { intro })),
+  links: (ws: string, site: string) => call<LinkExchangeResponse>(`/workspaces/${ws}/sites/${site}/links`),
+  linkSettings: (ws: string, site: string, input: { enabled: boolean; topics: string[]; rel: LinkRel; givePerMonth: number; acceptFollowRisk?: boolean }) =>
+    call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/links/settings`, send("PUT", input)),
+  linkMatches: (ws: string, site: string, postId: string) => call<LinkMatch[]>(`/workspaces/${ws}/sites/${site}/links/matches?postId=${encodeURIComponent(postId)}`),
+  requestLink: (ws: string, site: string, input: { targetPostId: string; fromPostId: string; anchor: string }) => call<LinkPlacement>(`/workspaces/${ws}/sites/${site}/links/requests`, send("POST", input)),
+  linkAction: (ws: string, site: string, id: string, action: "accept" | "decline" | "cancel" | "remove" | "check", data?: { sentence?: string }) =>
+    call<{ ok?: true; status?: string }>(`/workspaces/${ws}/sites/${site}/links/${id}/${action}`, send("POST", data ?? {})),
+  report: (ws: string, site: string, month: string) => call<ReportResponse>(`/workspaces/${ws}/sites/${site}/report?month=${month}`),
+  reportShares: (ws: string, site: string) => call<Array<{ id: string; month: string; expiresAt: string; createdAt: string }>>(`/workspaces/${ws}/sites/${site}/report/shares`),
+  shareReport: (ws: string, site: string, month: string) => call<{ id: string; url: string; expiresAt: string }>(`/workspaces/${ws}/sites/${site}/report/shares`, send("POST", { month })),
+  revokeReportShare: (ws: string, site: string, id: string) => call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/report/shares/${id}`, send("DELETE")),
+  publicReport: (token: string) => call<ReportResponse>(`/reports/${encodeURIComponent(token)}`),
+  clients: () => call<ClientOverview[]>("/me/clients"),
+  workspace: (ws: string) => call<WorkspaceResponse>(`/workspaces/${ws}`),
+  saveBrand: (ws: string, input: { name: string | null; color: string | null }) => call<{ ok: true }>(`/workspaces/${ws}/brand`, send("PUT", input)),
+  uploadBrandLogo: (ws: string, file: File) => call<{ logoUrl: string }>(`/workspaces/${ws}/brand/logo`, { method: "PUT", body: file, headers: { "content-type": file.type } }),
+  removeBrandLogo: (ws: string) => call<{ ok: true }>(`/workspaces/${ws}/brand/logo`, send("DELETE")),
   rankings: (ws: string, site: string) => call<RankingsResponse>(`/workspaces/${ws}/sites/${site}/rankings`),
   trackKeywords: (ws: string, site: string, keywords: string[], locationCode: number, device: "desktop" | "mobile") =>
     call<{ ok: true }>(`/workspaces/${ws}/sites/${site}/rankings/keywords`, send("POST", { keywords, locationCode, device })),

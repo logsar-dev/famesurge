@@ -21,6 +21,8 @@ import { DAILY_AI_LIMIT, DAILY_IMAGE_LIMIT, imagesToday, usedToday } from "../li
 import type { AiUsageResponse, AuditEntry, CalendarEntry, OnboardingResponse } from "@famesurge/shared";
 import { workspaceInviteRoutes } from "./invites";
 import { audit } from "../lib/audit";
+import { brandOf } from "../lib/report";
+import { brandSchema } from "@famesurge/shared";
 import type { Context, MiddlewareHandler } from "hono";
 
 
@@ -39,7 +41,7 @@ workspaceRoutes.post("/", async (c) => {
     await db.delete(schema.workspaces).where(eq(schema.workspaces.id, id));
     throw err;
   }
-  const res: WorkspaceResponse = { id, name: input.name, role: "owner", createdAt: iso(now) };
+  const res: WorkspaceResponse = { id, name: input.name, role: "owner", createdAt: iso(now), plan: "free", brand: { name: null, color: null, logoUrl: null } };
   return c.json(res, 201);
 });
 
@@ -138,8 +140,44 @@ workspaceRoutes.get("/:workspaceId", async (c) => {
   const ws = await c.get("db").select().from(schema.workspaces).where(eq(schema.workspaces.id, c.get("workspaceId"))).limit(1);
   const w = ws[0];
   if (!w) throw new HTTPException(404, { message: "Workspace not found" });
-  const res: WorkspaceResponse = { id: w.id, name: w.name, role: c.get("role"), createdAt: iso(w.createdAt) };
+  const res: WorkspaceResponse = { id: w.id, name: w.name, role: c.get("role"), createdAt: iso(w.createdAt), plan: w.plan, brand: brandOf(c.env, w) };
   return c.json(res);
+});
+
+/** White-label reports: the agency's name and colour. */
+workspaceRoutes.put("/:workspaceId/brand", async (c) => {
+  requirePermission(c, "workspace.update");
+  const input = await body(c, brandSchema);
+  await c.get("db").update(schema.workspaces).set({ brandName: input.name?.trim() || null, brandColor: input.color }).where(eq(schema.workspaces.id, c.get("workspaceId")));
+  return c.json({ ok: true });
+});
+
+/** The logo for reports: PNG, JPEG or WebP up to 500 KB, sent as the request body. */
+workspaceRoutes.put("/:workspaceId/brand/logo", async (c) => {
+  requirePermission(c, "workspace.update");
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (!bytes.length || bytes.length > 500_000) throw new HTTPException(400, { message: "Use an image up to 500 KB." });
+  const sig = (xs: number[], at = 0) => xs.every((b, i) => bytes[at + i] === b);
+  const type = sig([0x89, 0x50, 0x4e, 0x47]) ? "png" : sig([0xff, 0xd8, 0xff]) ? "jpeg" : sig([0x52, 0x49, 0x46, 0x46]) && sig([0x57, 0x45, 0x42, 0x50], 8) ? "webp" : null;
+  if (!type) throw new HTTPException(400, { message: "Use a PNG, JPEG or WebP image." });
+  const db = c.get("db");
+  const [w] = await db.select().from(schema.workspaces).where(eq(schema.workspaces.id, c.get("workspaceId"))).limit(1);
+  const key = `brand/${c.get("workspaceId")}/${newId()}.${type === "jpeg" ? "jpg" : type}`;
+  await c.env.IMAGES.put(key, bytes, { httpMetadata: { contentType: `image/${type}` } });
+  await db.update(schema.workspaces).set({ brandLogoKey: key }).where(eq(schema.workspaces.id, c.get("workspaceId")));
+  if (w?.brandLogoKey) await c.env.IMAGES.delete(w.brandLogoKey).catch(() => undefined);
+  return c.json({ logoUrl: brandOf(c.env, { brandName: null, brandColor: null, brandLogoKey: key }).logoUrl });
+});
+
+workspaceRoutes.delete("/:workspaceId/brand/logo", async (c) => {
+  requirePermission(c, "workspace.update");
+  const db = c.get("db");
+  const [w] = await db.select().from(schema.workspaces).where(eq(schema.workspaces.id, c.get("workspaceId"))).limit(1);
+  if (w?.brandLogoKey) {
+    await c.env.IMAGES.delete(w.brandLogoKey).catch(() => undefined);
+    await db.update(schema.workspaces).set({ brandLogoKey: null }).where(eq(schema.workspaces.id, w.id));
+  }
+  return c.json({ ok: true });
 });
 
 workspaceRoutes.patch("/:workspaceId", async (c) => {

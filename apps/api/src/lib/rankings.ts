@@ -5,6 +5,7 @@
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { schema } from "@famesurge/db";
 import { RANK_LOCATIONS } from "@famesurge/shared";
+import type { AioResult } from "@famesurge/db";
 import type { Bindings, Db } from "../env";
 import { alert } from "./alerts";
 import { newId, sha256Hex } from "./crypto";
@@ -43,7 +44,18 @@ export async function postRankTasks(env: Bindings, db: Db, fetcher: typeof fetch
     const res = await fetcher(`${DFS}/task_post`, {
       method: "POST",
       headers: { authorization: auth(env), "content-type": "application/json" },
-      body: JSON.stringify(batch.map((k) => ({ keyword: k.keyword, location_code: k.locationCode, language_code: k.languageCode, device: k.device, depth: rankDepth(env), tag: `${k.id}|${date}` }))),
+      body: JSON.stringify(
+        batch.map((k) => ({
+          keyword: k.keyword,
+          location_code: k.locationCode,
+          language_code: k.languageCode,
+          device: k.device,
+          depth: rankDepth(env),
+          tag: `${k.id}|${date}`,
+          // Some AI Overviews load after the page; fetching those costs one more results page. Off unless AIO_ASYNC is "true".
+          ...(env.AIO_ASYNC === "true" && { load_async_ai_overview: true }),
+        })),
+      ),
     }).catch(() => null);
     if (!res?.ok) {
       console.error("dataforseo task_post failed", res?.status);
@@ -71,6 +83,18 @@ interface SerpItem {
   rank_absolute?: number;
   domain?: string;
   url?: string;
+  /** ai_overview items: the pages Google's AI cited. */
+  references?: Array<{ domain?: string; url?: string }> | null;
+}
+
+/** Google's AI Overview in one results page: whether it showed, and which of our domains it cited. */
+export function readAiOverview(items: SerpItem[], own: string, competitors: string[]): AioResult | null {
+  const aio = items.find((i) => i.type === "ai_overview");
+  if (!aio) return null;
+  const refs = (aio.references ?? []).filter((r) => r.domain || r.url);
+  const host = (r: { domain?: string; url?: string }) => bareHost(r.domain ?? r.url ?? "");
+  const mine = refs.find((r) => host(r) === own);
+  return { shown: true, url: mine ? (mine.url ?? `https://${own}/`) : null, competitors: competitors.filter((c) => refs.some((r) => host(r) === c)) };
 }
 
 /** Fetches finished tasks, stores positions, and emails about big drops. Returns how many were collected. */
@@ -86,7 +110,7 @@ export async function collectRankResults(env: Bindings, db: Db, fetcher: typeof 
   const touchedSites = new Set<string>();
   let n = 0;
   for (const task of ours) {
-    const res = await fetcher(`${DFS}/task_get/regular/${task.taskId}`, { headers: { authorization: auth(env) } }).catch(() => null);
+    const res = await fetcher(`${DFS}/task_get/advanced/${task.taskId}`, { headers: { authorization: auth(env) } }).catch(() => null);
     if (!res?.ok) continue;
     const body = (await res.json()) as { tasks?: Array<{ status_code: number; result?: Array<{ items?: SerpItem[] | null }> | null }> };
     const t = body.tasks?.[0];
@@ -105,8 +129,10 @@ export async function collectRankResults(env: Bindings, db: Db, fetcher: typeof 
       continue;
     }
     const comps = await db.select({ domain: schema.competitors.domain }).from(schema.competitors).where(eq(schema.competitors.siteId, kw.siteId));
-    const items = (t.result?.[0]?.items ?? []).filter((i) => i.type === "organic" && i.domain);
+    const all = t.result?.[0]?.items ?? [];
+    const items = all.filter((i) => i.type === "organic" && i.domain);
     const own = bareHost(kw.siteUrl);
+    const aio = readAiOverview(all, own, comps.map((c) => c.domain));
     const mine = items.find((i) => bareHost(i.domain!) === own);
     const competitorsAt: Record<string, number> = {};
     for (const c of comps) {
@@ -115,8 +141,8 @@ export async function collectRankResults(env: Bindings, db: Db, fetcher: typeof 
     }
     await db
       .insert(schema.rankChecks)
-      .values({ keywordId: kw.kw.id, date: task.date, position: mine?.rank_group ?? null, url: mine?.url ?? null, competitors: competitorsAt, checkedAt: now })
-      .onConflictDoUpdate({ target: [schema.rankChecks.keywordId, schema.rankChecks.date], set: { position: mine?.rank_group ?? null, url: mine?.url ?? null, competitors: competitorsAt, checkedAt: now } });
+      .values({ keywordId: kw.kw.id, date: task.date, position: mine?.rank_group ?? null, url: mine?.url ?? null, competitors: competitorsAt, aio, checkedAt: now })
+      .onConflictDoUpdate({ target: [schema.rankChecks.keywordId, schema.rankChecks.date], set: { position: mine?.rank_group ?? null, url: mine?.url ?? null, competitors: competitorsAt, aio, checkedAt: now } });
     await db.delete(schema.rankTasks).where(eq(schema.rankTasks.taskId, task.taskId));
     touchedSites.add(kw.siteId);
     n++;

@@ -8,6 +8,8 @@ import { SCHEDULER_CRON, runScheduled } from "./lib/golive";
 import { runHealthCheck } from "./lib/health";
 import { queueDueAutopilot, writeForSlot } from "./lib/autopilot";
 import { checkCompetitor, collectRankResults, postRankTasks } from "./lib/rankings";
+import { checkPrompt, queueDueAiChecks } from "./lib/aivisibility";
+import { checkLink, queueLinkChecks } from "./lib/links";
 
 const app = createApp();
 const dbFor = (env: Bindings) => drizzle(env.DB, { schema }) as unknown as Db;
@@ -36,7 +38,9 @@ export default {
           await env.GSC_QUEUE.sendBatch(comps.slice(i, i + 100).map((c) => ({ body: { siteId: c.siteId, date: "", competitorId: c.id } })));
         }
         const posted = await postRankTasks(env, db).catch((err) => (console.error("rank tasks failed", err), 0));
-        console.log(`queued daily sync for ${n} sites, health checks for ${sites.length}, ${comps.length} competitors; posted ${posted} rank checks`);
+        const ai = await queueDueAiChecks(env, db).catch((err) => (console.error("ai checks failed", err), 0));
+        const links = await queueLinkChecks(env, db).catch((err) => (console.error("link checks failed", err), 0));
+        console.log(`queued daily sync for ${n} sites, health checks for ${sites.length}, ${comps.length} competitors, ${ai} AI questions, ${links} links; posted ${posted} rank checks`);
       })(),
     );
   },
@@ -53,10 +57,26 @@ export default {
     }
     // Search Console: one message = one site-day. Retries back off; broken grants are dropped and shown on the site.
     const tokenCache = new Map<string, string>();
+    const started = Date.now();
     for (const msg of batch.messages) {
       const body = msg.body as SyncMessage;
       if (body.competitorId) {
         await checkCompetitor(db, body.competitorId).catch((err) => console.error("competitor check failed", body.competitorId, err));
+        msg.ack();
+        continue;
+      }
+      if (body.aiPromptId) {
+        // Each AI answer can take up to two minutes; hand the rest of a slow batch back to the queue.
+        if (Date.now() - started > 9 * 60_000) {
+          msg.retry({ delaySeconds: 60 });
+          continue;
+        }
+        await checkPrompt(env, db, body.aiPromptId, undefined, undefined, body.aiEngine).catch((err) => console.error("ai check failed", body.aiPromptId, err));
+        msg.ack();
+        continue;
+      }
+      if (body.linkId) {
+        await checkLink(env, db, body.linkId).catch((err) => console.error("link check failed", body.linkId, err));
         msg.ack();
         continue;
       }

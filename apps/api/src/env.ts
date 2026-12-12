@@ -42,6 +42,10 @@ export interface Bindings {
   DATAFORSEO_PASSWORD?: string;
   /** How many Google results to check per search (10–100). Deeper costs more. */
   RANK_DEPTH?: string;
+  /** "true" also fetches AI Overviews that Google loads late (one extra results page per check). */
+  AIO_ASYNC?: string;
+  /** Optional JSON map of AI engine to model name, e.g. {"chat_gpt":"gpt-4.1-mini"}. */
+  AI_ENGINE_MODELS?: string;
   /** Cloudflare Images binding: converts uploads and generated images to WebP. Optional. */
   IMAGE_TOOLS?: ImagesBinding;
   /** Cloudflare Email Service binding for sign-in links, invites and alerts. */
@@ -74,6 +78,12 @@ export interface SyncMessage {
   /** Write the Autopilot article for this slot. */
   autopilot?: true;
   slotAt?: number;
+  /** Ask the AI assistants this AI-visibility question. */
+  aiPromptId?: string;
+  /** Only this engine (one message per question per engine). */
+  aiEngine?: string;
+  /** Check that this Link Exchange link is on the page. */
+  linkId?: string;
 }
 
 /** Works with D1 in production and better-sqlite3 in tests. */

@@ -48,6 +48,7 @@ rankingRoutes.get("/rankings", async (c) => {
       url: last?.url ?? null,
       competitors: last?.competitors ?? {},
       history: mine.map((x) => ({ date: x.date, position: x.position })),
+      aiOverview: last?.aio?.shown ? { cited: !!last.aio.url, url: last.aio.url, competitors: last.aio.competitors } : null,
       checkedAt: last ? iso(last.checkedAt) : null,
     };
   });

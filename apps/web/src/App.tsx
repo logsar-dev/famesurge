@@ -8,6 +8,9 @@ import { navigate, usePath } from "./router";
 type Workspace = MeResponse["workspaces"][number];
 
 const CalendarView = lazy(() => import("./calendar").then((m) => ({ default: m.CalendarView })));
+const ClientsView = lazy(() => import("./report").then((m) => ({ default: m.ClientsView })));
+const PublicReport = lazy(() => import("./report").then((m) => ({ default: m.PublicReport })));
+const BrandSettings = lazy(() => import("./report").then((m) => ({ default: m.BrandSettings })));
 
 const LAST_WS = "fs:lastWorkspace";
 const store = {
@@ -60,6 +63,8 @@ export function App() {
 
   const route = window.location.pathname;
   if (route === "/sign-in/email") return <EmailLinkLanding />;
+  const shared = /^\/r\/(rp_[\w-]+)$/.exec(route);
+  if (shared) return <Suspense fallback={null}><PublicReport token={shared[1]!} /></Suspense>;
   if (state === "loading") return <div className="splash" aria-busy="true"><img src="/brand/famesurge-mark.svg" alt="" width={40} height={40} /></div>;
   if (route === "/invite" && state !== "offline") return <InviteLanding me={state === "ready" ? me : null} />;
   if (state === "offline") return <SignIn message={error} />;
@@ -124,8 +129,8 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
   const [current, setCurrent] = useState<Workspace>(pick);
   const full = usePath();
   const path = full.split("?")[0]!;
-  const siteMatch = /^\/sites\/([\w-]+)(?:\/(settings|page|posts|publishing|trends|health|opportunities|autopilot|rankings)(?:\/([\w-]+))?)?/.exec(path);
-  const view = siteMatch ? "sites" : path.startsWith("/team") ? "members" : path.startsWith("/settings") ? "settings" : path.startsWith("/calendar") ? "calendar" : "sites";
+  const siteMatch = /^\/sites\/([\w-]+)(?:\/(settings|page|posts|publishing|trends|health|opportunities|autopilot|rankings|ai|links|report)(?:\/([\w-]+))?)?/.exec(path);
+  const view = siteMatch ? "sites" : path.startsWith("/clients") ? "clients" : path.startsWith("/team") ? "members" : path.startsWith("/settings") ? "settings" : path.startsWith("/calendar") ? "calendar" : "sites";
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -157,7 +162,7 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
           </select>
         </label>
         <nav aria-label="Workspace">
-          {([["sites", "/", "Sites"], ["calendar", "/calendar", "Calendar"], ["members", "/team", "Team"], ["settings", "/settings", "Settings"]] as const).map(([v, to, label]) => (
+          {([["sites", "/", "Sites"], ["calendar", "/calendar", "Calendar"], ["clients", "/clients", "Clients"], ["members", "/team", "Team"], ["settings", "/settings", "Settings"]] as const).map(([v, to, label]) => (
             <a
               key={v}
               href={to}
@@ -210,7 +215,7 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
                   ? siteMatch[3]
                     ? { post: siteMatch[3] }
                     : "posts"
-                  : siteMatch[2] === "settings" || siteMatch[2] === "publishing" || siteMatch[2] === "trends" || siteMatch[2] === "health" || siteMatch[2] === "opportunities" || siteMatch[2] === "autopilot" || siteMatch[2] === "rankings"
+                  : siteMatch[2] === "settings" || siteMatch[2] === "publishing" || siteMatch[2] === "trends" || siteMatch[2] === "health" || siteMatch[2] === "opportunities" || siteMatch[2] === "autopilot" || siteMatch[2] === "rankings" || siteMatch[2] === "ai" || siteMatch[2] === "links" || siteMatch[2] === "report"
                     ? siteMatch[2]
                     : "performance"
             }
@@ -220,6 +225,15 @@ function Shell({ me, reload }: { me: MeResponse; reload: () => Promise<void> }) 
         ) : view === "calendar" ? (
           <Suspense fallback={<p className="muted">Loading…</p>}>
             <CalendarView ws={current} />
+          </Suspense>
+        ) : view === "clients" ? (
+          <Suspense fallback={<p className="muted">Loading…</p>}>
+            <ClientsView
+              onOpen={(id) => {
+                switchTo(id);
+                navigate("/");
+              }}
+            />
           </Suspense>
         ) : view === "members" ? (
           <Members ws={current} me={me} />
@@ -247,7 +261,7 @@ const ROLE_HELP: Record<Role, string> = {
   writer: "Writes and edits drafts",
   viewer: "Reads reports",
 };
-export const roleLabel = (r: Role) => r[0]!.toUpperCase() + r.slice(1);
+export const roleLabel = (r: Role) => (r === "viewer" ? "Viewer (client access)" : r[0]!.toUpperCase() + r.slice(1));
 
 function Members({ ws, me }: { ws: Workspace; me: MeResponse }) {
   const [members, setMembers] = useState<MemberResponse[] | null>(null);
@@ -402,6 +416,12 @@ function Settings({ ws, me, reload }: { ws: Workspace; me: MeResponse; reload: (
         </label>
         {owner && <button className="btn" disabled={name.trim() === ws.name || name.trim().length < 2}>Rename workspace</button>}
       </form>
+
+      {owner && (
+        <Suspense fallback={null}>
+          <BrandSettings ws={ws} />
+        </Suspense>
+      )}
 
       <section className="settings-block">
         <h2>Email alerts</h2>

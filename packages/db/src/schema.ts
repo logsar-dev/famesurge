@@ -26,6 +26,10 @@ export const workspaces = sqliteTable("workspaces", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   plan: text("plan", { enum: ["free", "pro", "agency"] }).notNull().default("free"),
+  /** White-label reports: the name, colour and logo (R2 key) shown instead of FameSurge. */
+  brandName: text("brand_name"),
+  brandColor: text("brand_color"),
+  brandLogoKey: text("brand_logo_key"),
   createdBy: text("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
 });
@@ -489,10 +493,19 @@ export const rankChecks = sqliteTable(
     position: integer("position"),
     url: text("url"),
     competitors: text("competitors", { mode: "json" }).$type<Record<string, number>>().notNull().default(sql`'{}'`),
+    /** Google's AI Overview in the same results: shown, and whether it cited this site or competitors. */
+    aio: text("aio", { mode: "json" }).$type<AioResult>(),
     checkedAt: integer("checked_at").notNull(),
   },
   (t) => ({ pk: primaryKey({ columns: [t.keywordId, t.date] }) }),
 );
+
+export interface AioResult {
+  shown: boolean;
+  /** The first cited page from this site, if any. */
+  url: string | null;
+  competitors: string[];
+}
 
 /** DataForSEO tasks posted and not yet collected. */
 export const rankTasks = sqliteTable("rank_tasks", {
@@ -536,4 +549,116 @@ export const competitorPages = sqliteTable(
     firstSeenAt: integer("first_seen_at").notNull(),
   },
   (t) => ({ compIdx: index("competitor_pages_comp_idx").on(t.competitorId, t.firstSeenAt), uniq: uniqueIndex("competitor_pages_uniq").on(t.competitorId, t.url) }),
+);
+
+// ---------------------------------------------------------------- Phase 3
+
+/** AI visibility settings per site, plus the llms.txt introduction. */
+export const aiSettings = sqliteTable("ai_settings", {
+  siteId: text("site_id").primaryKey().references(() => sites.id, { onDelete: "cascade" }),
+  /** DataForSEO LLM Responses engines: chat_gpt, perplexity, gemini. */
+  engines: text("engines", { mode: "json" }).$type<string[]>().notNull().default(sql`'["chat_gpt","perplexity"]'`),
+  /** The brand name to look for in answers; defaults to the site name. */
+  brand: text("brand"),
+  /** ISO country for the AI's web search, e.g. NG. */
+  country: text("country"),
+  lastRunAt: integer("last_run_at"),
+  llmsIntro: text("llms_intro"),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+/** Questions people ask AI assistants, checked weekly for mentions and citations of the site. */
+export const aiPrompts = sqliteTable(
+  "ai_prompts",
+  {
+    id: text("id").primaryKey(),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    prompt: text("prompt").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => ({ siteIdx: index("ai_prompts_site_idx").on(t.siteId), uniq: uniqueIndex("ai_prompts_uniq").on(t.siteId, t.prompt) }),
+);
+
+export interface AiSource {
+  title: string;
+  url: string;
+}
+
+/** One engine's answer to one prompt on one day. */
+export const aiChecks = sqliteTable(
+  "ai_checks",
+  {
+    promptId: text("prompt_id").notNull().references(() => aiPrompts.id, { onDelete: "cascade" }),
+    date: text("date").notNull(),
+    engine: text("engine").notNull(),
+    mentioned: integer("mentioned", { mode: "boolean" }).notNull().default(false),
+    cited: integer("cited", { mode: "boolean" }).notNull().default(false),
+    citedUrls: text("cited_urls", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    competitors: text("competitors", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    sources: text("sources", { mode: "json" }).$type<AiSource[]>().notNull().default(sql`'[]'`),
+    answer: text("answer").notNull().default(""),
+    /** US dollars charged by DataForSEO and the AI provider. */
+    cost: real("cost").notNull().default(0),
+    error: text("error"),
+    checkedAt: integer("checked_at").notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.promptId, t.date, t.engine] }) }),
+);
+
+/** A site's Link Exchange membership. Links are tagged (sponsored) unless the owner accepts the risk of followed links. */
+export const linkExchange = sqliteTable("link_exchange", {
+  siteId: text("site_id").primaryKey().references(() => sites.id, { onDelete: "cascade" }),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  topics: text("topics", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+  rel: text("rel", { enum: ["sponsored", "nofollow", "follow"] }).notNull().default("sponsored"),
+  followAcceptedAt: integer("follow_accepted_at"),
+  /** Most links this site will place for others per calendar month. */
+  givePerMonth: integer("give_per_month").notNull().default(4),
+  updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+/** One link from an article on one site (the giver) to a page on another (the receiver). */
+export const linkPlacements = sqliteTable(
+  "link_placements",
+  {
+    id: text("id").primaryKey(),
+    fromSiteId: text("from_site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    fromPostId: text("from_post_id").references(() => posts.id, { onDelete: "set null" }),
+    toSiteId: text("to_site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    toUrl: text("to_url").notNull(),
+    anchor: text("anchor").notNull(),
+    /** The sentence to add, with the anchor text in it. */
+    sentence: text("sentence").notNull(),
+    /** Which paragraph the sentence goes after (0 = the first). */
+    afterParagraph: integer("after_paragraph").notNull().default(0),
+    rel: text("rel", { enum: ["sponsored", "nofollow", "follow"] }).notNull(),
+    /** requested → placed (in the article) → live (seen on the page) | missing; or declined, cancelled, removed. */
+    status: text("status", { enum: ["requested", "placed", "live", "missing", "declined", "cancelled", "removed"] }).notNull().default("requested"),
+    requestedBy: text("requested_by").references(() => users.id, { onDelete: "set null" }),
+    decidedBy: text("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: integer("decided_at"),
+    liveAt: integer("live_at"),
+    lastCheckedAt: integer("last_checked_at"),
+    checkError: text("check_error"),
+    createdAt: createdAt(),
+  },
+  (t) => ({ fromIdx: index("link_placements_from_idx").on(t.fromSiteId, t.status), toIdx: index("link_placements_to_idx").on(t.toSiteId, t.status) }),
+);
+
+/** Links that let a client open a site report without an account. Only a hash of the token is stored. */
+export const reportShares = sqliteTable(
+  "report_shares",
+  {
+    id: text("id").primaryKey(),
+    siteId: text("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    expiresAt: integer("expires_at").notNull(),
+    revokedAt: integer("revoked_at"),
+    createdAt: createdAt(),
+  },
+  (t) => ({ tokenIdx: uniqueIndex("report_shares_token_idx").on(t.tokenHash), siteIdx: index("report_shares_site_idx").on(t.siteId) }),
 );

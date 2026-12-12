@@ -7,6 +7,7 @@ import type { AppEnv, Bindings, Db } from "../env";
 import { sha256Base64Url, sha256Hex } from "../lib/crypto";
 import { publicPost } from "../lib/content";
 import { setLiveUrl } from "../lib/publish";
+import { buildLlmsTxt } from "../lib/llmstxt";
 
 type Site = typeof schema.sites.$inferSelect;
 type V1Env = { Bindings: Bindings; Variables: AppEnv["Variables"] & { site: Site; scopes: ApiScope[]; keyId: string } };
@@ -130,6 +131,16 @@ async function onePost(c: Context<V1Env>, where: "id" | "slug", value: string) {
 
 v1Routes.get("/posts/by-slug/:slug", (c) => onePost(c, "slug", c.req.param("slug")));
 v1Routes.get("/posts/:id", (c) => onePost(c, "id", c.req.param("id")));
+
+/** The site's llms.txt (llmstxt.org), for the site to serve at /llms.txt. */
+v1Routes.get("/llms.txt", async (c) => {
+  need(c, "content:read");
+  const site = c.get("site");
+  const [settings] = await c.get("db").select({ intro: schema.aiSettings.llmsIntro }).from(schema.aiSettings).where(eq(schema.aiSettings.siteId, site.id)).limit(1);
+  const { text } = await buildLlmsTxt(c.get("db"), site, settings?.intro ?? null);
+  c.header("Cache-Control", "public, max-age=3600");
+  return c.text(text, 200, { "content-type": "text/plain; charset=utf-8" });
+});
 
 v1Routes.get("/categories", async (c) => {
   need(c, "content:read");

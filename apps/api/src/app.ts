@@ -17,6 +17,7 @@ import { V1Error, v1Routes } from "./routes/v1";
 import { upsertGoogleUser } from "./lib/users";
 import { emailAuthRoutes } from "./routes/email-auth";
 import { acceptInviteRoute, publicInviteRoutes } from "./routes/invites";
+import { publicReportRoutes } from "./routes/reports";
 
 const OAUTH_COOKIE = "fs_oauth";
 const OAUTH_TTL_S = 600;
@@ -247,6 +248,7 @@ export function createApp(deps: AppDeps = {}) {
   // --- Email sign-in links and invite previews (no session yet) --------
   app.route("/auth/email", emailAuthRoutes);
   app.route("/invites", publicInviteRoutes);
+  app.route("/reports", publicReportRoutes);
 
   // --- Content API v1: API keys, not sessions -------------------------
   app.route("/v1", v1Routes as unknown as Hono<AppEnv>);

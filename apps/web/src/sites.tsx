@@ -10,6 +10,9 @@ import { lazy, Suspense } from "react";
 const PostsView = lazy(() => import("./writer").then((m) => ({ default: m.PostsView })));
 const Writer = lazy(() => import("./writer").then((m) => ({ default: m.Writer })));
 const PublishingView = lazy(() => import("./publishing").then((m) => ({ default: m.PublishingView })));
+const AiVisibilityView = lazy(() => import("./aivisibility").then((m) => ({ default: m.AiVisibilityView })));
+const LinksView = lazy(() => import("./links").then((m) => ({ default: m.LinksView })));
+const ReportPage = lazy(() => import("./report").then((m) => ({ default: m.ReportPage })));
 const RankingsView = lazy(() => import("./rankings").then((m) => ({ default: m.RankingsView })));
 const AutopilotView = lazy(() => import("./autopilot").then((m) => ({ default: m.AutopilotView })));
 const OpportunitiesView = lazy(() => import("./opportunities").then((m) => ({ default: m.OpportunitiesView })));
@@ -286,7 +289,7 @@ function SiteForm({
 
 // ------------------------------------------------------------------ site page
 
-export type SiteView = "performance" | "posts" | "publishing" | "settings" | "trends" | "health" | "opportunities" | "autopilot" | "rankings" | { page: string } | { post: string };
+export type SiteView = "performance" | "posts" | "publishing" | "settings" | "trends" | "health" | "opportunities" | "autopilot" | "rankings" | "ai" | "links" | "report" | { page: string } | { post: string };
 
 export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; view: SiteView }) {
   const [site, setSite] = useState<SiteResponse | null>(null);
@@ -318,6 +321,8 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
   if (typeof view === "object" && "page" in view) return <PageDetail ws={ws} site={site} url={view.page} />;
   if (typeof view === "object") return <section className="panel wide"><Suspense fallback={<Loading />}><Writer key={view.post} ws={ws} site={site} postId={view.post} /></Suspense></section>;
 
+  if (view === "report") return <Suspense fallback={<Loading />}><ReportPage ws={ws} site={site} /></Suspense>;
+
   // Coming back from Google lands on settings, where the Search Console card is.
   const tab = flag ? "settings" : view;
   const go = (to: string) => (e: React.MouseEvent) => {
@@ -332,6 +337,8 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
       <p className="muted lede">
         <a href={site.url} target="_blank" rel="noreferrer">{site.url.replace(/^https?:\/\//, "")}</a>
         {site.niche ? ` · ${site.niche}` : ""}
+        {" · "}
+        <a href={`/sites/${site.id}/report`} onClick={go(`/sites/${site.id}/report`)}>Client report</a>
       </p>
       <nav className="tabs" aria-label="Site" ref={(el) => {
         // On narrow screens the tabs scroll sideways; keep the current one in view.
@@ -341,9 +348,11 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
         <a href={`/sites/${site.id}`} aria-current={tab === "performance" ? "page" : undefined} onClick={go(`/sites/${site.id}`)}>Performance</a>
         <a href={`/sites/${site.id}/opportunities`} aria-current={tab === "opportunities" ? "page" : undefined} onClick={go(`/sites/${site.id}/opportunities`)}>Opportunities</a>
         <a href={`/sites/${site.id}/rankings`} aria-current={tab === "rankings" ? "page" : undefined} onClick={go(`/sites/${site.id}/rankings`)}>Rankings</a>
+        <a href={`/sites/${site.id}/ai`} aria-current={tab === "ai" ? "page" : undefined} onClick={go(`/sites/${site.id}/ai`)}>AI visibility</a>
         <a href={`/sites/${site.id}/trends`} aria-current={tab === "trends" ? "page" : undefined} onClick={go(`/sites/${site.id}/trends`)}>Trends</a>
         <a href={`/sites/${site.id}/posts`} aria-current={tab === "posts" ? "page" : undefined} onClick={go(`/sites/${site.id}/posts`)}>Articles</a>
         <a href={`/sites/${site.id}/autopilot`} aria-current={tab === "autopilot" ? "page" : undefined} onClick={go(`/sites/${site.id}/autopilot`)}>Autopilot</a>
+        <a href={`/sites/${site.id}/links`} aria-current={tab === "links" ? "page" : undefined} onClick={go(`/sites/${site.id}/links`)}>Links</a>
         <a href={`/sites/${site.id}/publishing`} aria-current={tab === "publishing" ? "page" : undefined} onClick={go(`/sites/${site.id}/publishing`)}>Publishing</a>
         <a href={`/sites/${site.id}/health`} aria-current={tab === "health" ? "page" : undefined} onClick={go(`/sites/${site.id}/health`)}>
           Health{site.health && site.health.status !== "pass" && <span className={`dot ${site.health.status}`} aria-label={site.health.status === "fail" ? "problems found" : "needs a look"} />}
@@ -352,7 +361,7 @@ export function SitePage({ ws, siteId, view }: { ws: Workspace; siteId: string; 
       </nav>
       {flag && <p className={flag.ok ? "notice ok" : "notice"} role="status">{flag.text}</p>}
 
-      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "rankings" ? <Suspense fallback={<Loading />}><RankingsView ws={ws} site={site} /></Suspense> : tab === "autopilot" ? <Suspense fallback={<Loading />}><AutopilotView ws={ws} site={site} /></Suspense> : tab === "opportunities" ? <Suspense fallback={<Loading />}><OpportunitiesView ws={ws} site={site} /></Suspense> : tab === "trends" ? <Suspense fallback={<Loading />}><TrendsView ws={ws} site={site} /></Suspense> : tab === "health" ? <Suspense fallback={<Loading />}><HealthView ws={ws} site={site} onChange={setSite} /></Suspense> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
+      {tab === "performance" ? <SitePerformanceView ws={ws} site={site} /> : tab === "rankings" ? <Suspense fallback={<Loading />}><RankingsView ws={ws} site={site} /></Suspense> : tab === "ai" ? <Suspense fallback={<Loading />}><AiVisibilityView ws={ws} site={site} /></Suspense> : tab === "links" ? <Suspense fallback={<Loading />}><LinksView ws={ws} site={site} /></Suspense> : tab === "autopilot" ? <Suspense fallback={<Loading />}><AutopilotView ws={ws} site={site} /></Suspense> : tab === "opportunities" ? <Suspense fallback={<Loading />}><OpportunitiesView ws={ws} site={site} /></Suspense> : tab === "trends" ? <Suspense fallback={<Loading />}><TrendsView ws={ws} site={site} /></Suspense> : tab === "health" ? <Suspense fallback={<Loading />}><HealthView ws={ws} site={site} onChange={setSite} /></Suspense> : tab === "posts" ? <Suspense fallback={<Loading />}><PostsView ws={ws} site={site} /></Suspense> : tab === "publishing" ? <Suspense fallback={<Loading />}><PublishingView ws={ws} site={site} /></Suspense> : <>
       <SearchConsoleCard ws={ws} site={site} manage={manage} onChange={setSite} reload={load} />
 
       <SiteForm
